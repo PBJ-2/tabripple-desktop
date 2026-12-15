@@ -87,8 +87,24 @@ tabripple run -e 'const p = open("https://example.com"); print(p.read().text.sli
 | 20분 시점 프로세스 (렌더러) | 12 (6) | 59 (53) | 60 (54) |
 | 첫 로드 / 페이지 로딩 중앙값 | 826 ms / 1,295 ms | 737 ms / 1,049 ms | 751 ms / 1,080 ms |
 
-- **AI 에이전트 (단일 `run` 도구, 별도 화면 해제 측정, 7개 과제 × 3회, Claude Sonnet):** `21/21` 통과, 중앙값 `4,311` 토큰, 건당 `$0.008` (기존 28도구 50,489 토큰 대비 대폭 절감).
 - **솔직한 참고:** 페이지 로딩 속도는 Chrome보다 느립니다. 화면을 켜 두고 활발히 사용하는 상태의 메모리·Speedometer·FCP/LCP는 **측정하지 않았습니다**. Chrome 메모리 절약 모드는 본 자동화 환경(60분 추가 측정 포함)에서 탭을 1개도 폐기하지 않아 일반 사용 환경과 다를 수 있습니다.
+
+### AI 에이전트 비교: TabRipple vs ego lite vs Chrome
+
+<p align="center">
+  <img src="docs/assets/agent-compare-ko.png" alt="AI 에이전트 비교: TabRipple vs ego lite vs Chrome" width="100%" />
+</p>
+
+공개 웹 페이지 7개 과제 × 3회 (브라우저당 21회), `claude-sonnet-5-5`, 실행당 중앙값:
+
+| 브라우저 (인터페이스) | 통과 | 중앙값 입력 토큰 | 건당 비용 | 소요 시간 | 도구 호출 |
+|---|---:|---:|---:|---:|---:|
+| **TabRipple Desktop (단일 `run`, 현재)** | **21/21** | **4,311** *(중립: 4,269)* | **$0.0080** *(0.0070)* | 8.5초 | 1회 |
+| **ego lite** (`ego-browser nodejs`) | 15/21* | 5,991 | $0.0099 | **5.3초** | 1회 |
+| **Google Chrome** (Playwright MCP, headless) | 21/21 | 11,894 | $0.0078 | 6.3초 | 2회 |
+| TabRipple Desktop (구 28도구 MCP) | 21/21 | 50,489 | $0.0320 | 9.5초 | 3회 |
+
+- **공정한 참고:** 실행 시간(wall time)은 ego lite(`5.3초`)와 Chrome(`6.3초`)이 TabRipple(`8.5초`)보다 빠릅니다. `*`ego lite의 6건 실패는 테스트 하네스 Bash 권한 거절 3건(`table`)과 페이지 근거 미전달 3건(`docs`/`chunks`)이며, 3종 모두 통과한 동일 15건 기준 ego lite는 `6,220` 토큰(`$0.011`, `6초`)입니다. TabRipple 단일 `run` 측정은 같은 날 후속 단독 실행(3회 `3,950~5,872` 토큰, `20~21/21`)이며, TabRipple 작업공간 설계는 ego-lite(MIT)에서 영감을 받아 Rust로 새로 구현했습니다.
 
 ---
 

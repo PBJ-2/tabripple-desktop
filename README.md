@@ -87,8 +87,24 @@ Measured `2026-12-02` on Apple M5 Pro (macOS 27.0.1, Chrome 158, earlier `--test
 | Processes at 20 min (renderers) | 12 (6) | 59 (53) | 60 (54) |
 | Launch to first load / median page load | 826 ms / 1,295 ms | 737 ms / 1,049 ms | 751 ms / 1,080 ms |
 
-- **AI agent (`run` tool, measured separately unlocked, 7 tasks × 3 rounds, Claude Sonnet):** `21/21` passed, median `4,311` prompt tokens, `$0.008`/run (down from `50,489` tokens on the earlier 28-tool surface).
 - **Honest caveats:** Page load speed is slower than Chrome. Active/visible-screen RAM, Speedometer, and FCP/LCP were **not measured**. Chrome Memory Saver discarded 0 tabs in this automated locked-screen setup (including an extra 60m round), which may be specific to DevTools-driven tabs.
+
+### AI agent benchmark: TabRipple vs ego lite vs Chrome
+
+<p align="center">
+  <img src="docs/assets/agent-compare-en.png" alt="AI Agent Comparison: TabRipple vs ego lite vs Chrome" width="100%" />
+</p>
+
+7 small public-page tasks × 3 rounds (21 runs per browser), `claude-sonnet-5-5`, median per run:
+
+| Browser (interface) | Passed | Median prompt tokens | Cost / run | Wall time | Tool calls |
+|---|---:|---:|---:|---:|---:|
+| **TabRipple Desktop (single `run`, current)** | **21/21** | **4,311** *(neutral: 4,269)* | **$0.0080** *(0.0070)* | 8.5 s | 1 |
+| **ego lite** (`ego-browser nodejs`) | 15/21* | 5,991 | $0.0099 | **5.3 s** | 1 |
+| **Google Chrome** (Playwright MCP, headless) | 21/21 | 11,894 | $0.0078 | 6.3 s | 2 |
+| TabRipple Desktop (legacy 28-tool MCP) | 21/21 | 50,489 | $0.0320 | 9.5 s | 3 |
+
+- **Fair caveats:** Wall time is faster on ego lite (`5.3 s`) and Chrome (`6.3 s`) than TabRipple (`8.5 s`). `*`ego lite's 6 misses were 3 harness Bash-permission denials (`table`) and 3 runs where page evidence did not reach the model (`docs`/`chunks`); on the 15 runs where all three succeeded, ego lite used `6,220` tokens (`$0.011`, `6 s`). TabRipple's single `run` runs were executed later the same day (across 3 runs: `3,950–5,872` tokens, `20–21/21`). TabRipple's workspace architecture is inspired by ego-lite (MIT) and rewritten in Rust.
 
 ---
 
