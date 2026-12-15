@@ -131,6 +131,15 @@ tabripple run -e 'const p = open("https://example.com"); print(p.read().text.sli
 
 ---
 
+## 프라이버시 · 보안 · 외부 통신
+
+- **개발자 서버 전송 · 텔레메트리 없음:** 제작자 서버로 나가는 데이터, 사용 통계(UMA), 비정상 종료 보고는 전혀 없습니다. 공개 알파는 `device-sync` 피처를 아예 컴파일에서 제외했고, [`app/src/privacy.rs`](app/src/privacy.rs)에서 크로미움의 핑·광고·동기화·사용 기록 전송을 모두 차단했습니다(`--no-pings`, `--disable-domain-reliability`, `--disable-sync`, `signin.allowed=false`, `url_keyed_anonymized_data_collection.enabled=false`, `privacy_sandbox.m1.*=false`, `ModelQualityLogging` 끔). 외부로 나가는 통신은 사용자가 여는 웹사이트와 크로미움 기본 인프라(크롬 웹 스토어 확장프로그램 설치·업데이트, CRLSet 보안 컴포넌트, 사용자가 쓸 때의 검색·번역)뿐이며, 항목별 상세 표를 [`app/README.md`](app/README.md#밖으로-나가는-연결)에 공개해 두었습니다.
+- **로컬 저장 데이터 암호화:** 디스크에 저장되는 동결 탭 사본, 세션, 보관함, 라이브 앱 목록, `agent.log`는 모두 macOS 키체인의 256비트 무작위 키와 **XChaCha20-Poly1305**로 암호화해 보관합니다(파일 권한 `0600`, 폴더 `0700`, [`core/src/vault.rs`](core/src/vault.rs)).
+- **승인제 AI 제어 및 프롬프트 인젝션 방어:** AI 제어는 네트워크 포트가 없는 로컬 Unix 소켓(`0600`)만 사용하며, 사용자가 앱 팝업에서 직접 승인한 프로그램만 연결할 수 있습니다(일반 브라우저로만 쓰면 동작하지 않습니다). 비밀번호·카드·인증번호 입력칸은 항상 `value=[hidden]`으로 가려지고 시크릿 창은 AI에 노출되지 않습니다. `TabRipple 설정` 또는 `agent.json`에서 **AI 작업공간 프로필 격리**(`isolate_workspaces`), 별도 브라우저 프로필 분리(`profile`), **민감 사이트 숨김**(`hide_sensitive_sites` — 금융·결제·비밀번호 관리자·`no-store` 페이지), 내 탭 숨김·읽기 전용(`read_user_tabs`, `control_user_tabs`), 그리고 로그인 페이지를 읽은 뒤 다른 사이트로 폼 제출·입력·쿼리 이동·`eval`을 시도하면 사용자 확인을 요구하는 **데이터 반출 잠금**(`egress_lock_minutes`)을 켤 수 있습니다.
+- **소스 검증 가능:** Apache-2.0 오픈소스로 전체 코드를 공개했습니다. 미리 빌드된 `.dmg`가 염려되면 소스를 확인한 뒤 아래 절차대로 직접 빌드해 사용하실 수 있습니다.
+
+---
+
 ## 알려진 한계
 
 - **macOS 13+ Apple Silicon(`arm64`) 전용** — Windows, Linux, Intel Mac은 지원하지 않습니다.
