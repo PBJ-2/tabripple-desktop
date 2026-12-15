@@ -1,41 +1,63 @@
 <p align="center">
-  <img src="docs/assets/hero-ko.png" alt="TabRipple Desktop — 안 보는 탭은 얼려 두고, AI 에이전트는 뒤에서 일하는 브라우저" width="100%" />
+  <img src="docs/assets/hero-ko.png" alt="TabRipple Desktop — 얼린 탭도 재로딩 없이 바로 읽고, AI 에이전트는 뒤에서 일하는 브라우저" width="100%" />
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>한국어</strong>
+  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="../../releases/tag/v0.1.0-alpha">macOS 공증 .dmg 다운로드</a>
 </p>
 
 <p align="center">
   <img src="https://img.shields.io/badge/version-0.1.0--alpha-FF541C" alt="version" />
-  <img src="https://img.shields.io/badge/status-experimental-red" alt="status" />
+  <img src="https://img.shields.io/badge/Rust-엔진%20제외%20100%25%20Rust-DEA584?logo=rust&logoColor=white" alt="엔진 제외 100% Rust" />
+  <img src="https://img.shields.io/badge/MCP%20%2B%20CLI-모든%20AI%20에이전트-16A34A" alt="MCP 및 CLI" />
   <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20%C2%B7%20Apple%20Silicon-lightgrey" alt="platform" />
   <img src="https://img.shields.io/badge/license-Apache--2.0-blue" alt="license" />
 </p>
 
-**TabRipple Desktop**은 Chromium(CEF 156) 위에 Rust 컨트롤러를 얹은 macOS(Apple Silicon)용 오픈소스 실험 브라우저입니다. 핵심은 두 가지입니다.
+**크롬 메모리 절약 모드는 탭을 죽여 버립니다. 다시 누르면 흰 화면과 재로딩을 기다려야 합니다.**
+**TabRipple Desktop**은 Chromium(CEF 156) 렌더링 엔진을 제외한 **모든 코드를 100% Rust로 작성한**(약 18.6만 줄 · Electron·Node.js 없음) macOS 오픈소스 실험 브라우저입니다.
 
-1. **유휴 탭 자동 동결** — 보지 않는 탭을 정적 사본(HTML·이미지)으로 바꿔 자바스크립트 실행을 멈추고 대기 메모리를 약 84% 줄입니다. 탭을 클릭하면 원래 페이지로 복원되며, 탭별·사이트별 동결 제외를 지정할 수 있습니다.
-2. **숨김 AI 작업공간 (MCP + CLI)** — Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, OpenClaw, 쉘 스크립트 등 **MCP 또는 CLI를 쓰는 모든 AI 에이전트**가 내 로그인 세션을 공유하면서, 화면 팝업이나 포커스 탈취 없이 백그라운드에서 웹 작업을 수행합니다(로컬 Unix 소켓 `0600`, 외부 포트 없음).
+1. **사본 기반 탭 동결 (빈 화면 폐기가 아님)** — 안 보는 탭을 **실행 스크립트 0인 로컬 HTML 사본(원본과 SSIM 화질 자동 검증)** 또는 **글자 선택·커서가 살아 있는 전체 페이지 이미지 사본**으로 저장합니다(주소창 원래 URL 유지). 탭으로 돌아와도 **재로딩·네트워크 없이 실제 웹처럼 바로 읽고, 스크롤하고, 텍스트 복사·Cmd+F**까지 할 수 있습니다(대기 메모리 약 6.4배 절감). **링크 클릭·입력 등 조작이 필요할 때만** '되살림 덮개(Revive Cover)' 아래에서 원본을 불러와 **흰 화면·스크롤 튐 없이 클릭과 타이핑까지 그대로 재생**합니다.
+2. **모든 AI 에이전트용 숨김 작업공간 (MCP + CLI)** — Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, OpenClaw, 쉘 스크립트 등 **MCP 또는 CLI를 지원하는 모든 에이전트**가 내 로그인 세션을 공유하면서 **화면에 창을 띄우거나 포커스를 빼앗지 않고** 백그라운드에서 작업합니다(로컬 Unix 소켓 `0600`, 포트 없음). 단순 웹 읽기는 탭을 열지 않고 **샌드박스 V8 경량 엔진(`web_read`)**으로 처리합니다.
+3. **CEF 엔진 제외 100% Rust 네이티브** — 탭 동결·SSIM 검증·되살림 덮개·macOS AppKit/CoreAnimation 호스트·숨김 창·MCP/CLI QuickJS 서버·경량 V8 브로커·암호화 보관함까지 전부 순수 Rust로 구현했습니다.
 
 > **실험판(`v0.1.0-alpha`) 안내:** 설치 전 아래 [알려진 한계](#알려진-한계)를 먼저 확인해 주세요. 자동 업데이트와 지속적인 유지보수는 보장하지 않습니다.
+
+---
+
+## 한눈에 비교
+
+| 항목 | TabRipple Desktop | Chrome + 메모리 절약 | Playwright MCP | ego lite |
+|---|---|---|---|---|
+| **얼린 탭 재로딩 없이 바로 읽기·스크롤** | **✅ HTML·이미지 사본 (0 ms)** | ❌ 흰 화면 재로딩 대기 | ❌ | ❌ |
+| **조작 시 무끊김 복원 + 클릭·입력 재생** | **✅ 되살림 덮개(Cover)** | ❌ 맨 위로 튐·입력 유실 | — | — |
+| **20개 사이트 20분 대기 메모리** | **831 MB (6.4배 절감)** | 5,157~5,353 MB | — | — |
+| **숨김 AI 작업공간 (화면·포커스 방해 0)** | **✅ 투명·숨김 실제 창** | ❌ | 헤드리스 전용 | 태스크 스페이스 |
+| **내 브라우저 로그인 세션 공유** | **✅ 프로필별 / 쿠키 격리** | — | ❌ 새 프로필 | ✅ |
+| **MCP · CLI 모든 에이전트 연결** | **✅ MCP stdio + `tabripple run`** | ❌ | MCP | CLI / Node |
+| **AI 에이전트 토큰 (7과제×3회 중앙값)** | **4,311 토큰 (21/21)** | — | 11,894 (21/21) | 5,991 (15/21*) |
+| **탭 없는 샌드박스 V8 경량 읽기** | **✅ `tabripple-light`** | ❌ | ❌ | ❌ |
+| **기술 스택 · 라이선스** | **엔진 제외 100% Rust · Apache-2.0** | 독점 | Apache-2.0 | 독점 |
 
 ---
 
 ## 핵심 동작 방식
 
 <p align="center">
-  <img src="docs/assets/how-it-works-ko.png" alt="TabRipple Desktop 핵심 동작 방식" width="100%" />
+  <img src="docs/assets/how-it-works-ko.png" alt="TabRipple Desktop 핵심 동작 방식 — 사본 기반 탭 동결 및 숨김 AI 작업공간" width="100%" />
 </p>
+
+- **실시간 웹 앱 자동 보호:** 메일·메신저·알림 허용 사이트처럼 백그라운드에서 계속 바뀌는 탭은 자동으로 감지해 동결에서 제외하며, 탭별·사이트별 수동 고정도 가능합니다.
+- **앱 수준 보안 규칙:** 클라이언트 프로그램별 최초 1회 승인, 비밀번호·카드·인증번호 필드 항상 `value=[hidden]` 자동 마스킹, 로그인·캡차·2FA는 `handoff`로 사용자에게 제어권 인계, `agent.json`으로 쿠키 격리·민감 사이트 숨김·읽기 전용 제어.
 
 ---
 
 ## 빠른 시작
 
-### 1. 앱 설치
-[Releases](../../releases)에서 Developer ID 서명·Apple 공증된 `.dmg`를 내려받아 **TabRipple Desktop**을 `/Applications`로 옮긴 뒤 실행해 주세요. *(에이전트가 붙으려면 앱이 실행 중이어야 합니다.)*
+### 1. 설치 (Developer ID 서명 · Apple 공증 완료)
+[Releases](../../releases)에서 `TabRipple-Desktop-0.1.0-alpha-arm64.dmg`를 내려받아 **TabRipple Desktop**을 `/Applications`로 옮긴 뒤 실행해 주세요. *(에이전트 연결을 위해 앱이 실행 중이어야 합니다.)*
 
-### 2. 원하는 AI 에이전트 연결
+### 2. 원하는 AI 에이전트 연결 (MCP · CLI)
 
 **MCP 지원 클라이언트 공통 (Cursor, Windsurf, Antigravity, Claude Desktop 등):**
 ```json
@@ -58,7 +80,7 @@ claude mcp add tabripple -- "/Applications/TabRipple Desktop.app/Contents/MacOS/
 codex mcp add tabripple -- "/Applications/TabRipple Desktop.app/Contents/MacOS/tabripple" mcp
 ```
 
-**직접 CLI 실행 (MCP 없이 어떤 에이전트·스크립트에서도 사용 가능):**
+**직접 CLI 실행 (MCP 없이 어떤 에이전트·쉘 스크립트에서도 사용 가능):**
 ```sh
 mkdir -p ~/.local/bin
 ln -s "/Applications/TabRipple Desktop.app/Contents/MacOS/tabripple" ~/.local/bin/tabripple
@@ -66,22 +88,23 @@ ln -s "/Applications/TabRipple Desktop.app/Contents/MacOS/tabripple" ~/.local/bi
 tabripple run -e 'const p = open("https://example.com"); print(p.read().text.slice(0, 200)); print(finish());'
 ```
 
-처음 연결하는 프로그램은 앱에서 1회 승인을 요청합니다(`tabripple clients`로 조회·해제). 전체 에이전트 가이드는 [`agent/SKILL.md`](agent/SKILL.md) 및 앱 번들 내 `TabRipple Desktop.app/Contents/Resources/SKILL.md`에 들어 있습니다.
+처음 연결하는 프로그램은 앱에서 1회 승인을 요청합니다(`tabripple clients`로 조회·해제). 전체 에이전트 가이드는 [`agent/SKILL.md`](agent/SKILL.md) 및 앱 번들 내부에 포함되어 있습니다.
 
 ---
 
 ## 벤치마크
 
+### 백그라운드 메모리 · 유휴 CPU (실제 사이트 20개, 화면 잠금)
+
 <p align="center">
-  <img src="docs/assets/benchmark-ko.png" alt="메모리 및 유휴 CPU 실측 벤치마크" width="100%" />
+  <img src="docs/assets/benchmark-ko.png" alt="실제 사이트 20개 방치 시 메모리 및 유휴 CPU 실측 벤치마크" width="100%" />
 </p>
 
-`2026-12-02` Apple M5 Pro (macOS 27.0.1, Chrome 158, 이전 `--test-switches` 빌드 `a27eb5a`) 측정. 새 프로필에 실제 사이트 20개를 연 뒤 **화면 잠금(백그라운드)** 상태로 20분 방치(3회 중앙값):
+`2026-12-02` Apple M5 Pro (macOS 27.0.1, Chrome 158, 이전 `--test-switches` 빌드 `a27eb5a`), 새 프로필에 실제 사이트 20개 로드 후 화면 잠금 상태로 20분 방치(3회 중앙값):
 
 | 항목 (화면 잠금 · 실제 사이트 20개) | TabRipple Desktop | Google Chrome | Chrome + 메모리 절약 |
 |---|---:|---:|---:|
-| 0분 메모리 (20개 모두 활성) | 3,986 MB | 4,874 MB | 4,911 MB |
-| 5분 메모리 | 1,430 MB | 4,976 MB | 4,898 MB |
+| 0분 / 5분 메모리 | 3,986 MB / 1,430 MB | 4,874 MB / 4,976 MB | 4,911 MB / 4,898 MB |
 | **20분 메모리** | **831 MB** | **5,353 MB** | **5,157 MB** |
 | **10~20분 유휴 CPU (1코어 기준)** | **2.2%** | **75.5%** | **68.0%** |
 | 20분 시점 프로세스 (렌더러) | 12 (6) | 59 (53) | 60 (54) |
@@ -89,7 +112,7 @@ tabripple run -e 'const p = open("https://example.com"); print(p.read().text.sli
 
 - **솔직한 참고:** 페이지 로딩 속도는 Chrome보다 느립니다. 화면을 켜 두고 활발히 사용하는 상태의 메모리·Speedometer·FCP/LCP는 **측정하지 않았습니다**. Chrome 메모리 절약 모드는 본 자동화 환경(60분 추가 측정 포함)에서 탭을 1개도 폐기하지 않아 일반 사용 환경과 다를 수 있습니다.
 
-### AI 에이전트 비교: TabRipple vs ego lite vs Chrome
+### AI 에이전트 비교: TabRipple vs ego lite vs Chrome (Playwright MCP)
 
 <p align="center">
   <img src="docs/assets/agent-compare-ko.png" alt="AI 에이전트 비교: TabRipple vs ego lite vs Chrome" width="100%" />
@@ -120,14 +143,14 @@ tabripple run -e 'const p = open("https://example.com"); print(p.read().text.sli
 
 ---
 
-## 저장소 구조 및 소스 빌드
+## 순수 Rust 아키텍처 및 소스 빌드
 
 ```text
-core/        Rust 컨트롤러 (탭 동결, 사본 저장, 보관함, 세션 복원)
-app/         macOS CEF 156 호스트, 네이티브 UI·메뉴, AI 표시기, 빌드·설치 스크립트
-agent/       `tabripple` CLI + MCP 서버 (QuickJS 기반 `run`), 작업공간, SKILL.md
-light/       `tabripple-light` 샌드박스 V8/html5ever 읽기 엔진 (`web_read`)
-sync/        기기 동기화 클라이언트 및 암호 규격 (`sync-proto`) — 공개 알파 비활성화
+core/        순수 Rust 컨트롤러: SSIM 검증 HTML·이미지 동결, 되살림 덮개(Cover), 보관함, 세션 복원
+app/         순수 Rust macOS CEF 156 호스트: AppKit/CoreAnimation UI, 숨김 창, 메뉴, 빌드 스크립트
+agent/       순수 Rust `tabripple` CLI + MCP 서버 (QuickJS `run` 런타임), 작업공간, SKILL.md
+light/       순수 Rust `tabripple-light` 샌드박스 V8 + html5ever 읽기 엔진 및 페치 브로커 (`web_read`)
+sync/        순수 Rust 기기 동기화 클라이언트 및 HPKE/ChaCha20 암호 (`sync-proto`) — 공개 알파 비활성화
 scripts/     `build-cef.sh` (코덱 포함 CEF), Chromium 패치 5종 (`patches/chromium/`), 배포 스크립트
 ```
 
