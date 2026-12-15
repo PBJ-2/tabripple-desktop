@@ -3,7 +3,7 @@
 //! 사용자는 ⌘,로 크롬 설정을 연다. 탭리플 설정은 따로 떨어진 화면이 아니라 그 화면의 한 칸으로 그려진다.
 //! - 왼쪽 메뉴: 크롬의 "성능" 바로 아래에 "탭리플". 누르면 크롬의 다른 항목처럼 그 자리(같은 탭의 본문)에 탭리플 설정이 보이고 메뉴 항목이 선택된 모양이 된다.
 //!   창이 좁아 메뉴가 서랍으로 들어가도(같은 메뉴가 하나 더 만들어진다) 그 메뉴에도 더한다.
-//! - 주소: `chrome://settings/?tabripple`(칸 하나로 바로 가려면 `?tabripple=memory`처럼 그 칸의 id: `never`·`live`·`memory`·`ai`·`clients`·`wipe`,
+//! - 주소: `chrome://settings/?tabripple`(칸 하나로 바로 가려면 `?tabripple=memory`처럼 그 칸의 id: `never`·`live`·`memory`·`ai`·`clients`·`security`·`wipe`,
 //!   그리고 앱이 더하는 `sync`(기기 간 동기화). 칸의 id는 `tabripple-<id>`라는 요소 id로 그려져 어떤 칸이든 그 주소로 옮겨진다. 툴바 프로필 단추 메뉴의 "기기 간 동기화"가 `?tabripple=sync`를 연다).
 //!   크롬 설정 화면의 라우터(크로미움 155~156 `Router`)는 모르는 경로(`/tabripple`)를 처음 불러올 때 `/`로 바꿔 버리지만(`initializeRouteFromUrl`),
 //!   아는 경로의 조회 문자열은 그대로 두고 뒤로/앞으로 가기(`popstate`)에도 경로로 화면을 고르고 조회 문자열은 넘긴다. 그래서 첫 화면 경로(`/`)에
@@ -17,6 +17,11 @@
 //!   옮기지 못하고 남은 규칙이나 관리자 정책의 항목이 있으면 목록은 그대로 보인다(감추면 아직 뜻이 있는 것이 사라진다).
 //!   두 기능이 같은 탭을 따로 버리거나 재우지 않게 앱은 크롬의 메모리 절약 모드를 시작할 때마다 끈다(`app/src/memsave.rs`).
 //!   스위치가 켜져 있는 것으로 보이면(끄지 못했다) 아무것도 감추지 않고 안내 줄도 두지 않는다: 화면은 실제 상태와 같아야 한다. 찾는 구조가 없어도 감추지 않는다.
+//! - 보안 화면의 세이프 브라우징(`script_with(false)`, 이 실행에 구글 API 키가 없을 때만): 크로미움 156 `settings-security-page`의 `#safeBrowsingRadioGroup` 위에
+//!   키가 없어 보호가 동작하지 않는다는 안내 줄(누르면 탭리플 칸의 `security`)을 두고, "향상된 보호"(`#safeBrowsingEnhanced`)와 "표준 보호"(`#safeBrowsingStandard`)를
+//!   누를 수 없게 한다. "보호 안함"(`#safeBrowsingDisabled`)은 그대로 둔다. 세 단추가 모두 있어야 손댄다.
+//!   묶음 보안 설정(`BundledSecuritySettings`)이 켜져 크로미움 156이 `settings-security-page-v2`를 그리면 `#safeBrowsingRow` 위에 같은 안내 줄을 두고
+//!   그 줄의 `#safeBrowsingRadioGroup` 안 "표준 보호"(`#standardProtectionButton`)와 "향상된 보호"(`#enhancedProtectionButton`)를 막는다. 줄의 켜고 끄는 스위치(보호 안함)는 그대로 둔다.
 //!
 //! 어떻게 심나: 컨트롤러가 모든 탭에 붙어 있으므로(CDP) `Page.addScriptToEvaluateOnNewDocument`로 격리 세계(`js::WORLD`)에 심는다(`Settings::page_scripts`).
 //! 크롬 확장은 `chrome://` 화면에 스크립트를 넣을 수 없어(`--extensions-on-chrome-urls`는 모든 확장에 그 길을 여는 위험한 스위치다) 이 길을 쓴다.
@@ -52,6 +57,8 @@ pub const MENU_ID: &str = "tabrippleSettingsLink";
 pub const CARD_ID: &str = "tabrippleMemoryCard";
 /// 성능 화면의 "일반" 칸에서 크롬의 예외 목록 자리에 더하는 줄의 id(성능 화면 섀도 루트 안).
 pub const KEEP_ID: &str = "tabrippleKeepCard";
+/// 보안 화면의 세이프 브라우징 무리 위에 더하는 안내 줄의 id(`settings-security-page` 섀도 루트 안, 세이프 브라우징 키가 없는 실행에서만).
+pub const SB_CARD_ID: &str = "tabrippleSafeBrowsingCard";
 /// 본문에 더하는 탭리플 칸의 id(`settings-main` 섀도 루트 안).
 pub const SECTION_ID: &str = "tabrippleSection";
 /// 크롬의 메모리 절약 모드 설정 이름(로컬 상태, 크로미움 156 `performance_manager::user_tuning::prefs::kMemorySaverModeState`).
@@ -62,7 +69,7 @@ pub const KEEP_ACTIVE_PREF: &str = "performance_tuning.tab_discarding.exceptions
 /// 탭리플 칸을 가리키는 조회 이름(`chrome://settings/?tabripple`).
 pub const PARAM: &str = "tabripple";
 /// 탭리플 칸 안의 칸들의 id(`?tabripple=<id>`, 그리는 차례). 예전 설정 화면의 칸 앵커(`#memory` 등)와 같다. `wipe`는 지우기 확인 창을 띄운다.
-pub const CARD_IDS: [&str; 6] = ["never", "live", "memory", "ai", "clients", "wipe"];
+pub const CARD_IDS: [&str; 7] = ["never", "live", "memory", "ai", "clients", "security", "wipe"];
 /// 지우기 칸으로 옮기기만 하는 주소의 값(`?tabripple=wipe-card`): `?tabripple=wipe`는 확인 창을 띄운다. 예전 화면의 `#wipe` 앵커가 쓴다.
 pub const WIPE_CARD: &str = "wipe-card";
 /// 스크립트가 앱을 부르는 바인딩 이름(격리 세계에만 있다). `Settings::page_bindings`로 놓는다.
@@ -313,6 +320,58 @@ const SCRIPT: &str = r#"(() => {
       const empty = !!(none && !none.hasAttribute('hidden') && !lr.querySelector('tab-discard-exception-entry'));
       hide(list, on && empty);
     }
+  };
+
+  // ---- 보안 화면(세이프 브라우징) ----
+  // 이 실행에 세이프 브라우징 키가 없으면 크롬의 "향상된 보호"·"표준 보호"를 골라도 위협 목록을 받지 못해 아무것도 막지 못한다.
+  // 그 두 단추를 누를 수 없게 하고 무리 위에 까닭과 탭리플 보안 칸으로 가는 줄을 둔다. "보호 안함"은 그대로 둔다(실제 상태다).
+  // 찾는 구조(크로미움 156 `settings-security-page`의 `#safeBrowsingRadioGroup`와 세 단추)가 하나라도 없으면 아무것도 하지 않는다.
+  const SB_OFF = 'tr-sb-off';
+  const SB_CSS = '[' + SB_OFF + ']{pointer-events:none!important;opacity:.5}';
+  const sbLocked = new WeakSet();
+  const lockSb = (b) => {
+    if (!b.hasAttribute(SB_OFF)) b.setAttribute(SB_OFF, '');
+    if (!b.hasAttribute('disabled')) b.setAttribute('disabled', '');
+    if (sbLocked.has(b)) return;
+    sbLocked.add(b);
+    // 크롬은 설정 값이 바뀔 때마다 단추의 `disabled`를 다시 계산해 지운다(정책으로 정한 값이 아니면 꺼짐): 지워지면 곧바로 다시 건다
+    new MutationObserver(() => { if (b.isConnected) lockSb(b); }).observe(b, { attributes: true, attributeFilter: ['disabled'] });
+  };
+  const ensureSecurity = (index) => {
+    if (C.safebrowsingAvailable) return;
+    const ir = shadow(index);
+    if (!ir) return;
+    // 묶음 보안 설정(`BundledSecuritySettings`)이 켜지면 크로미움 156은 `settings-security-page` 대신 `settings-security-page-v2`를 그린다(둘이 함께 있지 않다)
+    const secRoot = shadow(ir.querySelector('settings-security-page'));
+    if (secRoot) {
+      const group = secRoot.getElementById('safeBrowsingRadioGroup');
+      if (!group || !group.parentNode) return;
+      const enhanced = group.querySelector(':scope > #safeBrowsingEnhanced');
+      const standard = group.querySelector(':scope > #safeBrowsingStandard');
+      const none = group.querySelector(':scope > #safeBrowsingDisabled');
+      if (!enhanced || !standard || !none) return;
+      if (!secRoot.getElementById(C.sbCardId)) {
+        addStyle(secRoot, LINK_CSS + SB_CSS);
+        group.parentNode.insertBefore(linkCard(C.sbCardId, 'security', C.sbOffTitle, C.sbOffDesc), group);
+      }
+      lockSb(enhanced);
+      lockSb(standard);
+      return;
+    }
+    // v2: 세이프 브라우징 줄(`#safeBrowsingRow`)의 켜고 끄는 스위치는 "보호 안함"에 해당하므로 그대로 두고, 접히는 자리의 두 단추(`#standardProtectionButton`, `#enhancedProtectionButton`)만 막는다
+    const v2Root = shadow(ir.querySelector('settings-security-page-v2'));
+    if (!v2Root) return;
+    const row = v2Root.getElementById('safeBrowsingRow');
+    if (!row || !row.parentNode) return;
+    const standard2 = row.querySelector('#safeBrowsingRadioGroup > #standardProtectionButton');
+    const enhanced2 = row.querySelector('#safeBrowsingRadioGroup > #enhancedProtectionButton');
+    if (!standard2 || !enhanced2) return;
+    if (!v2Root.getElementById(C.sbCardId)) {
+      addStyle(v2Root, LINK_CSS + SB_CSS);
+      row.parentNode.insertBefore(linkCard(C.sbCardId, 'security', C.sbOffTitle, C.sbOffDesc), row);
+    }
+    lockSb(enhanced2);
+    lockSb(standard2);
   };
 
   // ---- 앱과 주고받기 ----
@@ -572,8 +631,10 @@ const SCRIPT: &str = r#"(() => {
     const text = el('div', 'tr-text');
     text.append(el('div', 'tr-label', r.title));
     for (const l of r.lines) text.append(el('div', 'tr-sub', l));
+    row.append(text);
+    // 상태만 보이는 항목(보안 칸 등)에는 단추가 없다
     const b = r.button;
-    row.append(text, crButton(b.label, '', () => act(card.id, b.action, Object.entries(b.fields))));
+    if (b) row.append(crButton(b.label, '', () => act(card.id, b.action, Object.entries(b.fields))));
     return row;
   };
   const addRow = (r, card) => {
@@ -885,6 +946,8 @@ const SCRIPT: &str = r#"(() => {
     if (mainRoot) {
       const perf = mainRoot.querySelector('settings-performance-page-index');
       if (perf) ensurePerformance(perf);
+      const privacy = C.safebrowsingAvailable ? null : mainRoot.querySelector('settings-privacy-page-index');
+      if (privacy) ensureSecurity(privacy);
     }
   };
 
@@ -906,8 +969,14 @@ const SCRIPT: &str = r#"(() => {
   }, 2000);
 })()"#;
 
-/// 탭마다 심을 스크립트. 크롬 설정 화면의 최상위 문서가 아니면 아무것도 하지 않는다.
+/// 탭마다 심을 스크립트(세이프 브라우징 키가 있는 실행과 같다: 보안 화면은 건드리지 않는다). 앱은 `script_with`로 키가 있는지 알린다.
 pub fn script() -> String {
+    script_with(true)
+}
+
+/// 탭마다 심을 스크립트. 크롬 설정 화면의 최상위 문서가 아니면 아무것도 하지 않는다.
+/// `safebrowsing_available`이 false(이 실행에 세이프 브라우징 키가 없다)면 크롬 보안 화면의 "향상된 보호"·"표준 보호"를 누를 수 없게 하고 안내 줄을 둔다.
+pub fn script_with(safebrowsing_available: bool) -> String {
     let config = json!({
         "binding": BINDING,
         "reply": REPLY,
@@ -926,6 +995,10 @@ pub fn script() -> String {
         "sectionId": SECTION_ID,
         "saverPref": MEMORY_SAVER_PREF,
         "wipeCard": WIPE_CARD,
+        "safebrowsingAvailable": safebrowsing_available,
+        "sbCardId": SB_CARD_ID,
+        "sbOffTitle": t::CHROME_SB_OFF_TITLE,
+        "sbOffDesc": t::CHROME_SB_OFF_DESC,
     });
     SCRIPT.replacen(CONFIG_SLOT, &config.to_string(), 1)
 }
@@ -1149,6 +1222,54 @@ mod tests {
         assert!(s.contains("createElement(") && s.contains("textContent"));
     }
 
+    /// 세이프 브라우징 키가 없는 실행만 보안 화면에 손댄다: 설정 값으로 알리고, 크로미움 156 보안 화면의 구조(세 단추가 모두 있어야)를 찾아 두 단추만 막는다.
+    #[test]
+    fn the_safe_browsing_notice_is_driven_by_the_key_and_the_exact_security_page_structure() {
+        let config = |s: &str| -> serde_json::Value {
+            let start = s.find("const C = ").unwrap() + "const C = ".len();
+            let end = start + s[start..].find(";\n").unwrap();
+            serde_json::from_str(&s[start..end]).unwrap()
+        };
+        assert_eq!(config(&script())["safebrowsingAvailable"], true);
+        let off = script_with(false);
+        let c = config(&off);
+        assert_eq!((&c["safebrowsingAvailable"], &c["sbCardId"]), (&json!(false), &json!(SB_CARD_ID)));
+        assert_eq!((&c["sbOffTitle"], &c["sbOffDesc"]), (&json!(t::CHROME_SB_OFF_TITLE), &json!(t::CHROME_SB_OFF_DESC)));
+        for want in ["querySelector('settings-privacy-page-index')", "querySelector('settings-security-page')", "getElementById('safeBrowsingRadioGroup')", "#safeBrowsingEnhanced", "#safeBrowsingStandard", "#safeBrowsingDisabled"] {
+            assert!(off.contains(want), "{want}");
+        }
+        assert!(off.contains("if (C.safebrowsingAvailable) return;") && off.contains("linkCard(C.sbCardId, 'security'"));
+        assert!(!off.contains("lockSb(none)"), "the no-protection button stays usable");
+        // 상태만 보이는 항목(보안 칸)은 단추 없이 그린다
+        assert!(SCRIPT.contains("if (b) row.append(crButton("));
+    }
+
+    /// 묶음 보안 설정이 켜진 크로미움 156(`settings-security-page-v2`)에서도 같은 안내 줄과 두 단추 막기가 적용되고, 켜고 끄는 스위치는 건드리지 않으며, HTML 글로 만들지 않는다.
+    #[test]
+    fn the_safe_browsing_guard_covers_both_legacy_and_bundled_security_pages() {
+        let off = script_with(false);
+        let guard = &off[off.find("const ensureSecurity = (index) => {").unwrap()..off.find("// ---- 앱과 주고받기 ----").unwrap()];
+        for want in [
+            "querySelector('settings-security-page')",
+            "querySelector('settings-security-page-v2')",
+            "getElementById('safeBrowsingRadioGroup')",
+            "getElementById('safeBrowsingRow')",
+            "#safeBrowsingRadioGroup > #standardProtectionButton",
+            "#safeBrowsingRadioGroup > #enhancedProtectionButton",
+            "if (C.safebrowsingAvailable) return;",
+        ] {
+            assert!(guard.contains(want), "{want}");
+        }
+        // 안내 줄은 두 화면 모두 같은 함수로 만든다(createElement + textContent, 이 파일 전체에 innerHTML이 없다)
+        assert_eq!(guard.matches("linkCard(C.sbCardId, 'security', C.sbOffTitle, C.sbOffDesc)").count(), 2);
+        assert_eq!(guard.matches("lockSb(").count(), 4);
+        assert!(!guard.contains("innerHTML") && !off.contains("innerHTML"));
+        // 켜고 끄는 스위치(`toggleButton`)와 묶음 라디오는 건드리지 않는다
+        assert!(!guard.contains("toggleButton") && !guard.contains("securitySettingsBundle"));
+        // 키가 있는 실행은 두 화면 모두 손대지 않는다: 함수가 첫 줄에서 끝난다
+        assert!(guard.find("if (C.safebrowsingAvailable) return;").unwrap() < guard.find("settings-security-page-v2").unwrap());
+    }
+
     /// 메뉴 항목과 안내 줄은 새 탭이 아니라 이 자리(크롬 설정 화면의 주소)로 간다.
     #[test]
     fn links_stay_in_place_and_out_of_chromes_menu_selector() {
@@ -1166,6 +1287,7 @@ mod tests {
         assert_eq!(section_url(Some("wipe")), "chrome://settings/?tabripple=wipe");
         // 툴바 프로필 단추 메뉴의 "기기 간 동기화"(크로미움 패치 0003)가 여는 주소
         assert_eq!(section_url(Some("sync")), "chrome://settings/?tabripple=sync");
+        assert_eq!(section_url(Some("security")), "chrome://settings/?tabripple=security");
         assert!(is_chrome_settings(&section_url(Some("sync"))));
     }
 

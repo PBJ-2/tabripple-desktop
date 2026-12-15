@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="../../releases/tag/v0.1.0-alpha">Download macOS .dmg (Notarized)</a>
+  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="../../releases/tag/v0.1.0-alpha">Download macOS .dmg (Notarized)</a> · <a href="SECURITY.md">Security</a> · <a href="PRIVACY.md">Privacy</a> · <a href="../../actions/workflows/ci.yml">CI</a>
 </p>
 
 <p align="center">
@@ -133,10 +133,37 @@ Measured `2026-12-02` on Apple M5 Pro (macOS 27.0.1, Chrome 158, earlier `--test
 
 ## Privacy, Security & Outbound Connections
 
+Full details: [`SECURITY.md`](SECURITY.md) (vulnerability reporting, sandbox, vault, agent isolation, binary verification) and [`PRIVACY.md`](PRIVACY.md) (every outbound connection and what is stored locally).
+
 - **Zero developer servers or telemetry:** TabRipple sends nothing to any author-run server. The `device-sync` feature is compiled out of public alpha builds, crash/usage reporting is off (no `crash_reporter.cfg`), and Chromium telemetry/ad switches are disabled in [`app/src/privacy.rs`](app/src/privacy.rs) (`--no-pings`, `--disable-domain-reliability`, `--disable-sync`, `signin.allowed=false`, `url_keyed_anonymized_data_collection.enabled=false`, `privacy_sandbox.m1.*=false`, `ModelQualityLogging` off). The only outbound traffic is the websites you open plus standard Chromium infrastructure (Chrome Web Store extension installs/updates, CRLSet security components, and default search/translate when used) — documented table-by-table in [`app/README.md`](app/README.md#밖으로-나가는-연결).
 - **Encrypted local vault:** Frozen tab copies, saved sessions, archive records, live-app lists, and `agent.log` are encrypted on disk with **XChaCha20-Poly1305** using a random 256-bit key in macOS Keychain (`0600` files, `0700` folders; [`core/src/vault.rs`](core/src/vault.rs)).
 - **Opt-in AI control & prompt-injection guards:** Agent access runs strictly over a local Unix socket (`0600`, no network port) and blocks every program until you explicitly approve it in an app dialog (completely inactive if unused). Password, card, and OTP inputs are always masked (`value=[hidden]`), Incognito tabs are never exposed, and `TabRipple Settings` / `agent.json` let you enable **isolated AI workspaces** (`isolate_workspaces`), separate browser profiles (`profile`), **sensitive-site hiding** (`hide_sensitive_sites` for banking/payment/password managers/`no-store` pages), read-only or hidden user tabs (`read_user_tabs`, `control_user_tabs`), and **egress lock** (`egress_lock_minutes`, prompting for confirmation before cross-site form submits, typing, query navigations, or `eval` after reading a logged-in page).
+- **See your protection status in the app:** The in-app **Security & Privacy Status** card (`chrome://settings/?tabripple=security`) shows which protections are active. Because Safe Browsing is off in the public alpha, its Standard / Enhanced radio toggles on `chrome://settings/security` are disabled with a notice instead of suggesting protection that is not running. One click on the **Strict AI Security Mode** preset turns on isolated AI workspaces, sensitive-site hiding and hidden user-tab values, turns off AI control of your own tabs, and sets a 15-minute egress lock.
 - **Verifiable open source:** Everything above is Apache-2.0 open source — if you prefer not to trust a prebuilt binary, audit the code and build from source below.
+
+<details>
+<summary>Verify the downloaded .dmg (checksum, signature, notarization)</summary>
+
+```sh
+# 1. SHA-256 checksum (both files from the official GitHub Release page, same folder;
+#    also compare the hash with the one in the Release notes)
+shasum -a 256 -c TabRipple-Desktop-0.1.0-alpha-arm64.dmg.sha256
+
+# 2a. Publisher and hardened runtime (after copying the app to /Applications): this only prints.
+#     Check for "Authority=Developer ID Application", compare "TeamIdentifier" with the Team ID in the
+#     Release notes, and look for "flags=0x10000(runtime)".
+codesign -dv --verbose=4 "/Applications/TabRipple Desktop.app"
+
+# 2b. Signature integrity of the whole bundle, including nested frameworks and helpers
+codesign --verify --deep --strict --verbose=2 "/Applications/TabRipple Desktop.app"
+
+# 3. Gatekeeper / notarization assessment (any notarized Apple developer passes, so step 2a is what identifies the publisher)
+spctl -a -vv -t exec "/Applications/TabRipple Desktop.app"
+```
+
+More detail, including `xcrun stapler validate`, is in [`SECURITY.md`](SECURITY.md#how-to-verify-downloaded-binaries-macos-dmg).
+
+</details>
 
 ---
 

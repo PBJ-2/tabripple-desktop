@@ -3,7 +3,7 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="../../releases/tag/v0.1.0-alpha">macOS 공증 .dmg 다운로드</a>
+  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="../../releases/tag/v0.1.0-alpha">macOS 공증 .dmg 다운로드</a> · <a href="SECURITY.md">보안</a> · <a href="PRIVACY.md">프라이버시</a> · <a href="../../actions/workflows/ci.yml">CI</a>
 </p>
 
 <p align="center">
@@ -133,10 +133,37 @@ tabripple run -e 'const p = open("https://example.com"); print(p.read().text.sli
 
 ## 프라이버시 · 보안 · 외부 통신
 
+자세한 내용: [`SECURITY.md`](SECURITY.md)(취약점 제보, 샌드박스, 금고, 에이전트 격리, 설치 파일 검증)와 [`PRIVACY.md`](PRIVACY.md)(외부 통신 전체 목록, 로컬 저장 데이터). 두 문서는 영문이 기준이며 하단에 한국어 요약이 있습니다.
+
 - **개발자 서버 전송 · 텔레메트리 없음:** 제작자 서버로 나가는 데이터, 사용 통계(UMA), 비정상 종료 보고는 전혀 없습니다. 공개 알파는 `device-sync` 피처를 아예 컴파일에서 제외했고, [`app/src/privacy.rs`](app/src/privacy.rs)에서 크로미움의 핑·광고·동기화·사용 기록 전송을 모두 차단했습니다(`--no-pings`, `--disable-domain-reliability`, `--disable-sync`, `signin.allowed=false`, `url_keyed_anonymized_data_collection.enabled=false`, `privacy_sandbox.m1.*=false`, `ModelQualityLogging` 끔). 외부로 나가는 통신은 사용자가 여는 웹사이트와 크로미움 기본 인프라(크롬 웹 스토어 확장프로그램 설치·업데이트, CRLSet 보안 컴포넌트, 사용자가 쓸 때의 검색·번역)뿐이며, 항목별 상세 표를 [`app/README.md`](app/README.md#밖으로-나가는-연결)에 공개해 두었습니다.
 - **로컬 저장 데이터 암호화:** 디스크에 저장되는 동결 탭 사본, 세션, 보관함, 라이브 앱 목록, `agent.log`는 모두 macOS 키체인의 256비트 무작위 키와 **XChaCha20-Poly1305**로 암호화해 보관합니다(파일 권한 `0600`, 폴더 `0700`, [`core/src/vault.rs`](core/src/vault.rs)).
 - **승인제 AI 제어 및 프롬프트 인젝션 방어:** AI 제어는 네트워크 포트가 없는 로컬 Unix 소켓(`0600`)만 사용하며, 사용자가 앱 팝업에서 직접 승인한 프로그램만 연결할 수 있습니다(일반 브라우저로만 쓰면 동작하지 않습니다). 비밀번호·카드·인증번호 입력칸은 항상 `value=[hidden]`으로 가려지고 시크릿 창은 AI에 노출되지 않습니다. `TabRipple 설정` 또는 `agent.json`에서 **AI 작업공간 프로필 격리**(`isolate_workspaces`), 별도 브라우저 프로필 분리(`profile`), **민감 사이트 숨김**(`hide_sensitive_sites` — 금융·결제·비밀번호 관리자·`no-store` 페이지), 내 탭 숨김·읽기 전용(`read_user_tabs`, `control_user_tabs`), 그리고 로그인 페이지를 읽은 뒤 다른 사이트로 폼 제출·입력·쿼리 이동·`eval`을 시도하면 사용자 확인을 요구하는 **데이터 반출 잠금**(`egress_lock_minutes`)을 켤 수 있습니다.
+- **앱 안에서 보호 상태 확인:** 앱의 **보안·프라이버시 상태** 카드(`chrome://settings/?tabripple=security`)에서 지금 켜진 보호 기능을 확인할 수 있습니다. 공개 알파에서는 Safe Browsing이 꺼져 있으므로 `chrome://settings/security`의 표준·향상된 보호 선택지를 실제로 동작하는 것처럼 보이지 않도록 비활성화하고 안내 문구를 표시합니다. **엄격 AI 보안 모드** 프리셋을 한 번 누르면 AI 작업공간 격리, 민감 사이트 숨김, 내 탭 입력값 숨김이 켜지고 내 탭 조작은 꺼지며, 15분 데이터 반출 잠금이 적용됩니다.
 - **소스 검증 가능:** Apache-2.0 오픈소스로 전체 코드를 공개했습니다. 미리 빌드된 `.dmg`가 염려되면 소스를 확인한 뒤 아래 절차대로 직접 빌드해 사용하실 수 있습니다.
+
+<details>
+<summary>내려받은 .dmg 검증하기 (체크섬 · 서명 · 공증)</summary>
+
+```sh
+# 1. SHA-256 체크섬 (공식 GitHub Release 페이지에서 받은 두 파일을 같은 폴더에 두고 실행,
+#    Release 노트에 적힌 해시 값과도 비교)
+shasum -a 256 -c TabRipple-Desktop-0.1.0-alpha-arm64.dmg.sha256
+
+# 2a. 게시자와 hardened runtime (앱을 /Applications에 복사한 뒤): 정보를 출력만 합니다.
+#     "Authority=Developer ID Application"을 확인하고, "TeamIdentifier"를 Release 노트의 Team ID와 비교하고,
+#     "flags=0x10000(runtime)"이 있는지 봅니다.
+codesign -dv --verbose=4 "/Applications/TabRipple Desktop.app"
+
+# 2b. 내부 프레임워크와 헬퍼를 포함한 번들 전체의 서명 무결성
+codesign --verify --deep --strict --verbose=2 "/Applications/TabRipple Desktop.app"
+
+# 3. Gatekeeper · 공증 확인 (공증된 Apple 개발자 앱이면 누구나 통과하므로 게시자 확인은 2a에서 합니다)
+spctl -a -vv -t exec "/Applications/TabRipple Desktop.app"
+```
+
+`xcrun stapler validate`를 포함한 자세한 절차는 [`SECURITY.md`](SECURITY.md#how-to-verify-downloaded-binaries-macos-dmg)에 있습니다.
+
+</details>
 
 ---
 

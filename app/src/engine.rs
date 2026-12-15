@@ -218,7 +218,8 @@ fn settings(data_dir: PathBuf, vault: Vault) -> Settings {
     let mut settings = crate::testenv::settings_override(base);
     // 크롬 설정 화면(chrome://settings) 안에 탭리플 설정 칸을 그리는 스크립트와, 그 칸이 앱을 부르는 바인딩(격리 세계에만 있다).
     // 파일에 실리지 않는 값이라 시험용 덮어쓰기 뒤에 넣는다
-    settings.page_scripts = vec![tabripple_agent::chrome_settings::script()];
+    // 세이프 브라우징 키가 없는 실행(공개 실험판 등)은 크롬 보안 화면의 보호 단계를 고를 수 없게 하고 까닭을 알린다(`apikey::install`이 CEF보다 먼저 정한다)
+    settings.page_scripts = vec![tabripple_agent::chrome_settings::script_with(crate::apikey::present())];
     settings.page_bindings = vec![tabripple_agent::chrome_settings::BINDING.to_string()];
     settings
 }
@@ -405,6 +406,104 @@ mod wrap_offer {
     }
 }
 
+/// 설정 화면 "보안 및 프라이버시" 칸의 빌드·실행 상태. 엔진 버전은 이 앱이 맞춰 빌드된 CEF 바인딩의 크로미움 버전이다
+/// (CEF는 API 해시가 다른 프레임워크와는 시작하지 않으므로 실제로 실린 엔진과 같다). 세이프 브라우징 켜짐은 그릴 때마다 `safebrowsing_pref::get`이 채운다.
+fn security_status() -> settings_page::SecurityStatus {
+    use cef::sys::{CHROME_VERSION_BUILD, CHROME_VERSION_MAJOR, CHROME_VERSION_MINOR, CHROME_VERSION_PATCH};
+    settings_page::SecurityStatus {
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
+        engine_version: format!("Chromium {CHROME_VERSION_MAJOR}.{CHROME_VERSION_MINOR}.{CHROME_VERSION_BUILD}.{CHROME_VERSION_PATCH}"),
+        safebrowsing_available: crate::apikey::present(),
+        safebrowsing_enabled: None,
+        public_alpha: crate::apikey::PUBLIC_ALPHA,
+        device_sync_compiled: cfg!(feature = "device-sync"),
+    }
+}
+
+/// 크롬 설정의 세이프 브라우징 켜짐(`safebrowsing.enabled`, 기본 프로필)을 UI 스레드에서 읽어 둔 값. 설정 화면은 UI 스레드가 아닌 곳에서 그려지므로
+/// 크롬 설정을 직접 읽지 않고 이 값을 본다. 값이 바뀌면 관찰자가 다시 읽는다. 아직 읽지 못했으면 모른다(None).
+mod safebrowsing_pref {
+    use cef::*;
+    use std::sync::atomic::{AtomicU8, Ordering};
+
+    /// 0: 모름, 1: 꺼짐, 2: 켜짐.
+    static STATE: AtomicU8 = AtomicU8::new(0);
+
+    thread_local! {
+        /// 관찰자 등록(UI 스레드). 앱이 끝날 때까지 쥔다(놓으면 지켜보기가 끝난다).
+        static WATCH: std::cell::RefCell<Option<cef::Registration>> = const { std::cell::RefCell::new(None) };
+    }
+
+    pub fn get() -> Option<bool> {
+        match STATE.load(Ordering::Relaxed) {
+            1 => Some(false),
+            2 => Some(true),
+            _ => None,
+        }
+    }
+
+    /// UI 스레드: 지금 값을 읽어 둔다.
+    fn read() {
+        use cef::{ImplPreferenceManager, ImplValue};
+        let Some(context) = cef::request_context_get_global_context() else { return };
+        let key = cef::CefString::from(crate::privacy::SAFE_BROWSING_ENABLED);
+        let value = if context.has_preference(Some(&key)) == 1 { context.preference(Some(&key)).map(|v| v.bool() != 0) } else { None };
+        STATE.store(
+            match value {
+                Some(false) => 1,
+                Some(true) => 2,
+                None => 0,
+            },
+            Ordering::Relaxed,
+        );
+    }
+
+    cef::wrap_preference_observer! {
+        struct Watch;
+
+        impl PreferenceObserver {
+            // 알림 안에서는 읽지 않고 UI 스레드의 다음 차례로 넘긴다(`memsave::KeepActiveWatch`와 같다)
+            fn on_preference_changed(&self, _name: Option<&cef::CefString>) {
+                cef::post_task(cef::ThreadId::UI, Some(&mut Read::new()));
+            }
+        }
+    }
+
+    cef::wrap_task! {
+        struct Read;
+
+        impl Task {
+            fn execute(&self) {
+                read();
+            }
+        }
+    }
+
+    cef::wrap_task! {
+        struct Start;
+
+        impl Task {
+            fn execute(&self) {
+                use cef::ImplPreferenceManager;
+                read();
+                if WATCH.with(|w| w.borrow().is_some()) {
+                    return;
+                }
+                let Some(context) = cef::request_context_get_global_context() else { return };
+                let mut observer = Watch::new();
+                if let Some(reg) = context.add_preference_observer(Some(&cef::CefString::from(crate::privacy::SAFE_BROWSING_ENABLED)), Some(&mut observer)) {
+                    WATCH.with(|w| *w.borrow_mut() = Some(reg));
+                }
+            }
+        }
+    }
+
+    /// 값을 읽고 바뀔 때마다 다시 읽기 시작한다(아무 스레드, 프로필이 열린 뒤).
+    pub fn watch() {
+        cef::post_task(cef::ThreadId::UI, Some(&mut Start::new()));
+    }
+}
+
 /// 에이전트 제어 서버를 연다: 데이터 폴더의 유닉스 소켓(0600). 이미 다른 앱이 소켓을 갖고 있으면(같은 프로필을 두 앱이 쓰는 일은 CEF가 막지만) 열지 않는다.
 /// 실패해도 앱은 그대로 쓸 수 있다.
 async fn start_agent(controller: Controller, profile: &Path, data_dir: &Path) {
@@ -419,7 +518,8 @@ async fn start_agent(controller: Controller, profile: &Path, data_dir: &Path) {
     if sealer.recorded() && crate::testenv::test_port().is_none() {
         tabripple_core::seal::mark_ran(&vault, data_dir);
     }
-    let site = SettingsSite::new(settings_page::BASE, agent.clone());
+    safebrowsing_pref::watch();
+    let site = SettingsSite::with_security(settings_page::BASE, agent.clone(), security_status(), Some(safebrowsing_pref::get));
     // 크롬 설정 화면의 탭리플 칸이 보내는 요청을 받는다(크롬 설정 화면의 격리 세계에서 온 것만, `chrome_settings::verify`)
     #[cfg(feature = "device-sync")]
     {

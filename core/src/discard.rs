@@ -785,8 +785,9 @@ fn rekey_state(st: &mut State, old: &str, new: &str) {
         st.tab_of_session.remove(&sess);
     }
     st.child_sessions.retain(|_, t| t != old);
-    let State { child_sessions, child_frames, tab_of_session, unload_dialogs, ignore_next_unload_open, page_enabled, dialogs, .. } = &mut *st;
+    let State { child_sessions, child_frames, child_hooks_late, tab_of_session, unload_dialogs, ignore_next_unload_open, page_enabled, dialogs, .. } = &mut *st;
     child_frames.retain(|sess, _| child_sessions.contains_key(sess));
+    child_hooks_late.retain(|sess| child_sessions.contains_key(sess));
     unload_dialogs.retain(|sess| tab_of_session.contains_key(sess));
     ignore_next_unload_open.retain(|sess| tab_of_session.contains_key(sess));
     page_enabled.retain(|sess| tab_of_session.contains_key(sess));
@@ -801,6 +802,7 @@ fn rekey_state(st: &mut State, old: &str, new: &str) {
     st.canvas_docs.remove(old);
     st.transfers.remove(old);
     st.writes.remove(old);
+    st.frame_no_store.retain(|(t, _), _| t != old);
     st.uncertain.remove(old);
     // 버린 탭의 문서는 사라졌다: 그 문서의 캡처도 함께 끝났다
     st.capture_requests.remove(old);

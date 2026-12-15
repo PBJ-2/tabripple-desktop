@@ -1169,3 +1169,222 @@ async fn a_post_copy_sends_no_more_shots_once_the_user_comes_to_the_tab() {
     assert_eq!(shots().len(), 1, "shots were sent after the user came to the tab");
     assert!(!inner.st.lock().unwrap().post_copies.contains_key("A"));
 }
+
+/// 다른 프로세스의 iframe(앱스토어 커넥트 안의 idmsa.apple.com 로그인 창)은 멈춘 채 붙는다. 도구를 심는 명령이 답하지 않아도(CDP 한 번에 30초까지 기다린다)
+/// 한도(`events::RESUME_BOUND`) 안에 출발시켜야 로그인 창이 멈춰 서지 않는다. 심는 일이 나중에 끝나도 출발은 다시 보내지 않는다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stalled_cross_origin_iframe_is_resumed_promptly_and_only_once() {
+    let rig = Rig::new(&[("A", "https://appstoreconnect.apple.com/")]).await;
+    let sess = rig.inner().session_of("A").unwrap();
+    let stall = Arc::new(AtomicBool::new(true));
+    rig.fb.set_hook({
+        let stall = stall.clone();
+        move |r| (r.session.as_deref() == Some("F1") && r.method != "Runtime.runIfWaitingForDebugger" && stall.load(Ordering::SeqCst)).then_some(Reply::Pending)
+    });
+    let resumes = || rig.fb.calls("Runtime.runIfWaitingForDebugger").into_iter().filter(|c| c.session.as_deref() == Some("F1")).count();
+    let started = Instant::now();
+    rig.fb.emit(
+        Some(&sess),
+        "Target.attachedToTarget",
+        json!({ "sessionId": "F1", "targetInfo": { "targetId": "f1", "type": "iframe", "url": "https://idmsa.apple.com/appleauth/auth/authorize/signin" }, "waitingForDebugger": true }),
+    );
+    assert!(rig.until(|| resumes() > 0).await, "the stalled iframe was never resumed");
+    assert!(started.elapsed() < Duration::from_secs(2), "the iframe was resumed only after {:?}", started.elapsed());
+    assert!(rig.fb.calls("Network.enable").iter().any(|c| c.session.as_deref() == Some("F1")), "setup did not start before the resume");
+    // 심는 일이 풀려 끝까지 간다: 출발은 그대로 한 번이다
+    stall.store(false, Ordering::SeqCst);
+    for c in rig.fb.calls("Network.enable").into_iter().filter(|c| c.session.as_deref() == Some("F1")) {
+        rig.fb.complete(c.id, Reply::Ok(json!({})));
+    }
+    assert!(rig.until(|| rig.fb.calls("Target.setAutoAttach").iter().any(|c| c.session.as_deref() == Some("F1"))).await, "the iframe setup did not finish after the stall");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(resumes(), 1, "the iframe was resumed twice");
+}
+
+/// 도구를 제때 심은 iframe은 심은 뒤에 한 번만 출발시킨다(한도를 기다리지 않는다).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_promptly_set_up_iframe_is_resumed_once_after_setup() {
+    let rig = Rig::new(&[("A", "https://a.test/")]).await;
+    let sess = rig.inner().session_of("A").unwrap();
+    let started = Instant::now();
+    rig.fb.emit(Some(&sess), "Target.attachedToTarget", json!({ "sessionId": "F2", "targetInfo": { "targetId": "f2", "type": "iframe", "url": "https://b.test/" }, "waitingForDebugger": true }));
+    let of = |m: &str| rig.fb.calls(m).into_iter().filter(|c| c.session.as_deref() == Some("F2")).collect::<Vec<_>>();
+    assert!(rig.until(|| !of("Runtime.runIfWaitingForDebugger").is_empty()).await, "the iframe was never resumed");
+    assert!(started.elapsed() < crate::events::RESUME_BOUND, "a prompt setup waited for the bound");
+    let auto = of("Target.setAutoAttach");
+    assert!(!auto.is_empty() && auto[0].id < of("Runtime.runIfWaitingForDebugger")[0].id, "resumed before the tools were in place");
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(of("Runtime.runIfWaitingForDebugger").len(), 1);
+}
+
+/// `no-store` 문서(은행·결제·계정 화면)에서 나간 쓰기 요청의 본문은 쥐지 않는다. 같은 요청 id의 앞선 건과 실패한 건은 그래도 지운다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn writes_from_a_no_store_document_are_not_kept() {
+    let rig = Rig::new(&[("A", "https://a.test/notes/1")]).await;
+    let inner = rig.inner();
+    let sess = inner.session_of("A").unwrap();
+    let sent = |id: &str| {
+        let p = json!({ "requestId": id, "frameId": "A", "type": "Fetch", "documentURL": "https://a.test/notes/1", "wallTime": 1.0,
+            "request": { "url": "https://a.test/api/notes/save", "method": "POST", "headers": { "Content-Type": "application/json" }, "postData": "{\"body\":\"my draft\"}" } });
+        inner.note_write(Some(&sess), "Network.requestWillBeSent", &p);
+    };
+    let ok = |id: &str| inner.note_write(Some(&sess), "Network.responseReceived", &json!({ "requestId": id, "response": { "status": 200 } }));
+    let doc = |no_store: bool| {
+        let mut st = inner.st.lock().unwrap();
+        st.cur_loader.insert("A".into(), "L1".into());
+        st.docs.insert("A".into(), vec![("L1".into(), crate::doc::DocInfo { post: false, no_store: Some(no_store), status: Some(200) })]);
+    };
+    doc(false);
+    sent("r1");
+    ok("r1");
+    assert_eq!(inner.tab_saves("A").len(), 1, "an ordinary document's save is kept");
+    doc(true);
+    sent("r2");
+    ok("r2");
+    assert_eq!(inner.tab_saves("A").len(), 1, "a no-store document's write was kept");
+    // 리다이렉트로 같은 요청이 다시 오면 앞선 건은 지운다
+    sent("r1");
+    assert!(inner.tab_saves("A").is_empty(), "the earlier entry for the same request stayed");
+    assert!(inner.st.lock().unwrap().writes.get("A").is_none_or(|w| w.saves().is_empty()));
+}
+
+/// 도구를 심는 일이 `RESUME_BOUND`를 넘겨 먼저 출발한 다른 프로세스 iframe `F1`(탭 `A` 소속)을 만들고, 심는 일이 끝난 뒤 `FROM_START` 확인에 `probe`로 답한다.
+/// `F1`의 가드(`js::GUARD`)는 `late`로 불렸을 때만 입력 중이라고 답한다. 출발시키는 순간 이 iframe이 이미 표시돼 있었는지를 함께 돌려준다.
+async fn late_resumed_iframe(probe: &'static str) -> (Rig, bool) {
+    let rig = Rig::new(&[("A", "https://appstoreconnect.apple.com/")]).await;
+    let inner = rig.inner();
+    let sess = inner.session_of("A").unwrap();
+    let stall = Arc::new(AtomicBool::new(true));
+    let marked = Arc::new(AtomicBool::new(false));
+    rig.fb.set_hook({
+        let (stall, marked, inner) = (stall.clone(), marked.clone(), inner.clone());
+        let a_sess = sess.clone();
+        move |r| {
+            let tree = |id: &str| Reply::Ok(json!({ "frameTree": { "frame": { "id": id, "loaderId": "L1", "url": "https://idmsa.apple.com/" } } }));
+            let expr = r.params["expression"].as_str().unwrap_or("");
+            match (r.session.as_deref(), r.method.as_str()) {
+                (Some("F1"), "Runtime.runIfWaitingForDebugger") => {
+                    marked.store(inner.st.lock().unwrap().child_hooks_late.contains("F1"), Ordering::SeqCst);
+                    None
+                }
+                (Some("F1"), "Runtime.evaluate") if expr == crate::js::FROM_START => Some(Reply::Ok(json!({ "result": { "value": probe } }))),
+                (Some("F1"), "Runtime.evaluate") if expr.contains("\"holdMs\"") => Some(Reply::Ok(json!({ "result": { "value": { "dirty": expr.contains("\"late\":true") } } }))),
+                (Some("F1"), "Page.getFrameTree") => Some(tree("f1")),
+                (Some("F1"), _) if stall.load(Ordering::SeqCst) => Some(Reply::Pending),
+                (Some(s), "Page.getFrameTree") if s == a_sess => Some(tree("A")),
+                _ => None,
+            }
+        }
+    });
+    rig.fb.emit(
+        Some(&sess),
+        "Target.attachedToTarget",
+        json!({ "sessionId": "F1", "targetInfo": { "targetId": "f1", "type": "iframe", "url": "https://idmsa.apple.com/appleauth/auth/authorize/signin" }, "waitingForDebugger": true }),
+    );
+    let resumed = || rig.fb.calls("Runtime.runIfWaitingForDebugger").into_iter().any(|c| c.session.as_deref() == Some("F1"));
+    assert!(rig.until(resumed).await, "the stalled iframe was never resumed");
+    // 심는 일이 풀려 끝까지 가면 컨트롤러가 이 iframe이 만져졌는지 묻는다
+    stall.store(false, Ordering::SeqCst);
+    for c in rig.fb.calls("Network.enable").into_iter().filter(|c| c.session.as_deref() == Some("F1")) {
+        rig.fb.complete(c.id, Reply::Ok(json!({})));
+    }
+    let probed = || rig.fb.calls("Runtime.evaluate").iter().any(|c| c.session.as_deref() == Some("F1") && c.params["expression"].as_str() == Some(crate::js::FROM_START));
+    assert!(rig.until(probed).await, "the late iframe was never asked whether it was touched");
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    let marked = marked.load(Ordering::SeqCst);
+    (rig, marked)
+}
+
+/// 도구를 심는 일이 한도를 넘겨 먼저 출발한 iframe은 출발시키기 전에 늦은 것으로 표시한다(그 사이 사용자가 친 글을 도구가 못 봤을 수 있다).
+/// 도구가 다 깔린 뒤 사용자가 만진 적이 없다고 확인되면(`from-start`) 표시를 풀고, 만졌으면 그 iframe이 떨어질 때까지 남겨 동결이 `late`로 확인한다.
+/// 예전에는 표시가 없어 `late: false`로 확인했고, 먼저 출발한 iframe의 제어 양식에 친 글을 놓친 채 얼려 잃었다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_late_iframe_is_marked_before_resume_and_cleared_only_if_untouched() {
+    let (rig, marked) = late_resumed_iframe("from-start").await;
+    assert!(marked, "the iframe was resumed before it was marked late");
+    assert!(!rig.inner().st.lock().unwrap().child_hooks_late.contains("F1"), "an iframe nobody touched stayed marked");
+
+    let (rig, marked) = late_resumed_iframe("touched").await;
+    let inner = rig.inner();
+    assert!(marked, "the iframe was resumed before it was marked late");
+    assert!(inner.st.lock().unwrap().child_hooks_late.contains("F1"), "a touched iframe was cleared");
+    // 동결의 가드는 그 iframe을 `late`로 확인한다: 입력 중으로 보고 얼리지 않는다
+    let guards = |late: bool| {
+        rig.fb
+            .calls("Runtime.evaluate")
+            .iter()
+            .filter(|c| c.session.as_deref() == Some("F1") && c.params["expression"].as_str().is_some_and(|e| e.contains("\"holdMs\"") && e.contains("\"late\":true") == late))
+            .count()
+    };
+    assert_eq!(rig.ctl.freeze_now("A").await, FreezeOutcome::Skipped(Skip::FormInput), "a touched late iframe was frozen");
+    assert!(guards(true) > 0, "the late iframe was checked without `late`");
+    assert_eq!(guards(false), 0);
+}
+
+/// 늦게 붙은 iframe의 표시는 그 세션이 떨어지면 지운다. 같은 세션이 아닌 iframe의 표시는 그대로다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_late_mark_of_an_iframe_goes_when_its_session_detaches() {
+    let (rig, marked) = late_resumed_iframe("touched").await;
+    let inner = rig.inner();
+    assert!(marked);
+    inner.st.lock().unwrap().child_hooks_late.insert("OTHER".into());
+    inner.st.lock().unwrap().child_sessions.insert("OTHER".into(), "A".into());
+    rig.fb.emit(None, "Target.detachedFromTarget", json!({ "sessionId": "F1" }));
+    assert!(rig.until(|| !inner.st.lock().unwrap().child_hooks_late.contains("F1")).await, "the mark outlived the session");
+    assert!(inner.st.lock().unwrap().child_hooks_late.contains("OTHER"), "another iframe's mark was dropped");
+    // 탭이 닫히면 그 탭 iframe의 표시도 정리된다
+    inner.on_target_gone("A");
+    let mut st = inner.st.lock().unwrap();
+    st.prune_child_marks();
+    assert!(st.child_hooks_late.is_empty(), "marks of a closed tab's iframes stayed");
+}
+
+/// 쓰기 요청의 본문을 쥘지는 요청을 보낸 프레임의 문서가 가른다(`State::frame_no_store`): 탭의 최상위 문서만 보면
+/// (1) 캐시되는 페이지 안의 no-store iframe의 본문을 쥐고, (2) no-store 페이지 안의 캐시되는 편집기 iframe의 저장 근거를 버렸다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_write_is_kept_or_dropped_by_its_own_frames_document() {
+    let rig = Rig::new(&[("A", "https://a.test/page")]).await;
+    let inner = rig.inner();
+    let sa = inner.session_of("A").unwrap();
+    rig.fb.emit(Some(&sa), "Target.attachedToTarget", json!({ "sessionId": "K1", "waitingForDebugger": true,
+        "targetInfo": { "targetId": "F1", "type": "iframe", "url": "https://widget.test/editor", "title": "", "attached": true } }));
+    assert!(rig.until(|| { let st = inner.st.lock().unwrap(); st.child_sessions.contains_key("K1") && st.child_frames.contains_key("K1") }).await);
+    let top = |no_store: bool| {
+        let mut st = inner.st.lock().unwrap();
+        st.cur_loader.insert("A".into(), "L1".into());
+        st.docs.insert("A".into(), vec![("L1".into(), crate::doc::DocInfo { post: false, no_store: Some(no_store), status: Some(200) })]);
+    };
+    // 그 iframe 문서의 응답(`Cache-Control`)을 그 세션의 이벤트로 알린다
+    let frame_doc = |cache_control: &str| {
+        let p = json!({ "requestId": "doc", "frameId": "F1", "loaderId": "LF", "type": "Document", "response": { "status": 200, "headers": { "Cache-Control": cache_control } } });
+        inner.note_network(Some("K1"), "Network.responseReceived", &p);
+    };
+    let save = |session: &str, frame: &str, id: &str| {
+        let p = json!({ "requestId": id, "frameId": frame, "type": "Fetch", "documentURL": "https://widget.test/editor", "wallTime": 1.0,
+            "request": { "url": "https://widget.test/api/notes/save", "method": "POST", "headers": { "Content-Type": "application/json" }, "postData": "{\"body\":\"my draft\"}" } });
+        inner.note_write(Some(session), "Network.requestWillBeSent", &p);
+        inner.note_write(Some(session), "Network.responseReceived", &json!({ "requestId": id, "response": { "status": 200 } }));
+    };
+    let kept = |frame: &str| inner.tab_saves("A").iter().filter(|w| w["frame"] == frame).count();
+    // 1) 캐시되는 최상위 페이지 + no-store iframe: iframe의 본문을 쥐지 않는다
+    top(false);
+    frame_doc("no-store");
+    save("K1", "F1", "w1");
+    assert_eq!(kept("F1"), 0, "a no-store iframe's write was kept under a cacheable page");
+    // 2) no-store 최상위 페이지 + 캐시되는 편집기 iframe: iframe의 저장은 쥔다
+    top(true);
+    frame_doc("max-age=60");
+    save("K1", "F1", "w2");
+    assert_eq!(kept("F1"), 1, "a cacheable editor iframe's save was dropped under a no-store page");
+    // 응답을 아직 못 본 iframe은 주 문서와 무관하다(다른 프로세스 세션): 쥔다. 탭 세션이 보낸 하위 프레임은 주 문서를 따른다
+    inner.st.lock().unwrap().frame_no_store.clear();
+    save("K1", "F1", "w3");
+    assert_eq!(kept("F1"), 2, "an unknown out-of-process frame followed the page's no-store");
+    save(&sa, "SUB", "w4");
+    assert_eq!(kept("SUB"), 0, "an unknown same-process subframe ignored the page's no-store");
+    // 그 iframe이 떨어지면 표시도 지운다
+    frame_doc("no-store");
+    assert!(inner.st.lock().unwrap().frame_no_store.contains_key(&("A".to_string(), "F1".to_string())));
+    rig.fb.emit(None, "Target.detachedFromTarget", json!({ "sessionId": "K1" }));
+    assert!(rig.until(|| !inner.st.lock().unwrap().frame_no_store.contains_key(&("A".to_string(), "F1".to_string()))).await, "the frame's mark outlived its session");
+}

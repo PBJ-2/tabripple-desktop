@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          toolchain: stable
+
+      - name: Toolchain versions
+        run: |
+          rustc --version
+          cargo --version
+
+      - name: Test sync-proto
+        run: cargo test --locked --manifest-path sync-proto/Cargo.toml
+
+      - name: Test core (library)
+        run: cargo test --locked --manifest-path core/Cargo.toml --lib -- --skip the_old_exclusion_value_is_what_tmutil_writes
+
+      - name: Test agent (library)
+        run: cargo test --locked --manifest-path agent/Cargo.toml --lib
+
+      - name: Test sync
+        run: cargo test --locked --manifest-path sync/Cargo.toml
+
+      - name: Test export and distribution scripts
+        run: python3 -I -m unittest discover -s scripts -p 'test_*.py'
+
+      - name: Privacy and public-alpha guard
+        run: |
+          python3 -I - <<'PY'
+          import sys
+          from pathlib import Path
+
+          failures = []
+
+          def read(path):
+              return Path(path).read_text(encoding='utf-8')
+
+          def need(path, needles):
+              text = read(path)
+              for needle in needles:
+                  if needle not in text:
+                      failures.append(f'{path}: missing {needle!r}')
+
+          # Chromium telemetry and ad switches must stay off.
+          need('app/src/privacy.rs', [
+              '("disable-domain-reliability", None)',
+              '("no-pings", None)',
+              '("disable-sync", None)',
+              'privacy_sandbox.m1.topics_enabled',
+          ])
+          # The public alpha must never read a Google API key from the user's keychain: the flag comes
+          # from TR_PUBLIC_ALPHA at compile time, the lookup helper refuses when it is set, and install() uses it.
+          need('app/src/apikey.rs', [
+              'pub const PUBLIC_ALPHA: bool = option_env!("TR_PUBLIC_ALPHA").is_some();',
+              'const fn should_lookup_key(public_alpha: bool) -> bool {\n    !public_alpha\n}',
+              'if should_lookup_key(PUBLIC_ALPHA) { lookup()',
+          ])
+          # Device sync must stay an optional feature, so --no-default-features compiles it out.
+          need('app/Cargo.toml', ['device-sync = []'])
+          # build.sh --public-alpha: sets TR_PUBLIC_ALPHA, builds without default features,
+          # and refuses debug, test-switch, distribution and ad-hoc signed builds.
+          need('app/build.sh', [
+              '--public-alpha) PUBLIC_ALPHA=1 ;;',
+              'if [ "$PUBLIC_ALPHA" = 1 ] && { [ "$PROFILE" = debug ] || [ "$TEST_SWITCHES" = 1 ] || [ "$DISTRIBUTION" = 1 ]; }; then\n  echo \'--public-alpha cannot be combined with --debug, --test-switches or --distribution.\' >&2; exit 2',
+              'if [ "$PUBLIC_ALPHA" = 1 ]; then\n  if [ "${TABRIPPLE_SIGN_IDENTITY:-}" = - ]; then\n    echo \'Public alpha requires Developer ID signing (TABRIPPLE_SIGN_IDENTITY must not be -).\' >&2; exit 2',
+              'export TR_PUBLIC_ALPHA=1',
+              '<key>TabRipplePublicAlpha</key><true/>',
+              '[ "$PUBLIC_ALPHA" = "1" ] && APP_FEATURES="--no-default-features"',
+              'cargo build --target "$TARGET_TRIPLE" $CARGO_PROFILE_FLAG $APP_FEATURES',
+          ])
+          # The release script must build with --public-alpha and refuse a bundle that lacks the alpha marker.
+          need('scripts/release-alpha.sh', [
+              '"$DESKTOP/app/build.sh" --release --public-alpha',
+              "Print :TabRipplePublicAlpha",
+              '[ "$ALPHA_FLAG" = "true" ] || die "refusing to package',
+          ])
+
+          if failures:
+              print('\n'.join(failures))
+              sys.exit(1)
+          print('privacy and public-alpha guard: ok')
+          PY

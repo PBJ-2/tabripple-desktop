@@ -147,6 +147,13 @@ impl Lease {
 }
 
 impl State {
+    /// 떨어졌거나 닫힌 것의 표시를 거둔다: 지금 있는 iframe 세션·탭의 것만 남긴다. (iframe이 붙을 때와 탭이 닫힐 때 부른다)
+    pub(crate) fn prune_child_marks(&mut self) {
+        let State { child_hooks_late, child_sessions, frame_no_store, tabs, .. } = self;
+        child_hooks_late.retain(|sess| child_sessions.contains_key(sess));
+        frame_no_store.retain(|(tab, _), _| tabs.get(tab).is_some());
+    }
+
     /// 에이전트가 이 탭을 쓰는 중인가: 마지막으로 쓴 지 쉬는 시간이 지나지 않았거나, 붙든 시각 전이다.
     pub(crate) fn busy_at(&self, id: &str, now: u64) -> bool {
         self.busy.get(id).is_some_and(|l| l.floor.max(l.used.saturating_add(self.busy_idle_ms)) > now)
@@ -214,6 +221,13 @@ pub(crate) struct State {
     /// 격리 세계 도구(`TRACKER` 등)가 확인되기 전에 출발한 탭 → 도구를 다 심은 시점의 문서(로더 id, 심는 중이면 없음). 이 탭은 그 문서를 떠나는 다음 주 프레임 이동
     /// (새 문서는 `addScriptToEvaluateOnNewDocument`로 처음부터 도구가 돈다)까지 동결하지 않는다.
     pub hooks_late: HashMap<String, Option<String>>,
+    /// 도구가 확인되기 전에 출발한(심는 일이 `RESUME_BOUND`를 넘겼거나 실패했다) 다른 프로세스 iframe 세션. 출발한 뒤 사용자가 iframe을 만졌어도 도구가 못 본 입력이 있을 수 있어
+    /// 그 iframe은 보수적으로 확인한다(`js::GUARD`의 `late`). 도구가 다 깔린 뒤 만진 적이 없다고 확인되면(`js::FROM_START`) 풀고, 아니면 세션이 떨어질 때까지 둔다.
+    /// iframe 세션은 `Page` 이벤트를 켜지 않아 문서 이동을 볼 수 없다: 이동으로는 풀리지 않는다(보수적으로 틀린다).
+    pub child_hooks_late: HashSet<String>,
+    /// (탭, 프레임 id) → 그 프레임의 문서가 `Cache-Control: no-store` 응답이었는가(`doc::note_network`가 `Document` 응답마다 적는다). 탭 최상위 문서만 보면
+    /// 캐시되는 페이지 안의 no-store iframe 쓰기를 쥐고, no-store 페이지 안의 캐시되는 편집기 iframe의 저장 근거를 버린다(`writes`).
+    pub frame_no_store: HashMap<(String, String), bool>,
     pub frozen: HashMap<String, FrozenRt>,
     pub shots: HashMap<String, LiveShot>,
     /// 오버레이 찍을 시점 판단용: 지난 주기의 (주소, x, y, 너비).

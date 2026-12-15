@@ -110,6 +110,13 @@ impl Inner {
         }
         let (Some(frame), Some(loader)) = (p.get("frameId").and_then(Value::as_str), p.get("loaderId").and_then(Value::as_str)) else { return };
         let mut st = self.st.lock().unwrap();
+        // 프레임마다 그 문서의 `no-store`를 적는다(탭 세션과 다른 프로세스 iframe 세션 모두, 같은 프로세스 안의 iframe도): 쓰기 요청의 본문을 쥘지는 그것을 보낸 프레임의 문서가 가른다(`writes`)
+        if method == "Network.responseReceived" {
+            if let Some(tab) = session.and_then(|s| st.tab_of_session.get(s).or_else(|| st.child_sessions.get(s))).cloned() {
+                let no_store = p.pointer("/response/headers").is_some_and(has_no_store);
+                st.frame_no_store.insert((tab, frame.to_string()), no_store);
+            }
+        }
         let Some(tab) = session.and_then(|s| st.tab_of_session.get(s)).cloned() else { return };
         // 주 프레임만(주 프레임 id는 탭 대상 id와 같다)
         if frame != tab {

@@ -55,6 +55,8 @@ pub enum Action {
     Memory,
     Ai,
     AiReseal,
+    /// 엄격한 AI 보안 설정을 한 번에 켠다(`strict_ai`). 다른 AI 설정 값은 그대로 둔다.
+    AiStrict,
     ClientRevoke,
     Wipe,
 }
@@ -69,6 +71,7 @@ impl Action {
             "memory" => Action::Memory,
             "ai" => Action::Ai,
             "ai-reseal" => Action::AiReseal,
+            "ai-strict" => Action::AiStrict,
             "client-revoke" => Action::ClientRevoke,
             "wipe" => Action::Wipe,
             _ => return None,
@@ -237,6 +240,41 @@ fn ai_from_form(form: &Form, current: &AgentSettings) -> Result<AgentSettings, S
     })
 }
 
+/// 엄격한 AI 보안 설정이 모두 켜져 있는가: 작업공간 격리, 민감 사이트·입력값 숨김, 내 탭 조작 차단, 데이터 전송 확인 15분 이상.
+pub fn is_strict_ai(s: &AgentSettings) -> bool {
+    s.isolate_workspaces && !s.share_user_profile && s.hide_sensitive_sites && s.hide_user_tab_values && !s.control_user_tabs && s.egress_lock_minutes >= 15
+}
+
+/// 지금 값에 엄격한 AI 보안 설정을 얹는다(순수). 사이트 목록, 읽기 허용, 로컬 주소, 자바스크립트 실행, 이어받기, 재우지 않는 시간 같은 나머지 값은 그대로 둔다.
+pub fn strict_ai(current: &AgentSettings) -> AgentSettings {
+    AgentSettings {
+        isolate_workspaces: true,
+        share_user_profile: false,
+        hide_sensitive_sites: true,
+        hide_user_tab_values: true,
+        control_user_tabs: false,
+        egress_lock_minutes: current.egress_lock_minutes.max(15),
+        ..current.clone()
+    }
+}
+
+/// 설정 화면의 "보안 및 프라이버시" 칸이 보여 주는 이 빌드와 실행의 상태(앱이 채운다). 기본값은 시험과 앱 없이 쓰는 에이전트용이다:
+/// 세이프 브라우징 키 없음, 공개 실험판 아님, 기기 동기화 없음.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SecurityStatus {
+    pub app_version: String,
+    /// 엔진(크로미움·CEF) 버전. 경로 같은 것은 넣지 않는다.
+    pub engine_version: String,
+    /// 이 실행에 세이프 브라우징용 구글 API 키가 있는가.
+    pub safebrowsing_available: bool,
+    /// 크롬 설정의 세이프 브라우징 켜짐(`safebrowsing.enabled`)을 지금 읽은 값. 읽을 수 없으면 None.
+    pub safebrowsing_enabled: Option<bool>,
+    /// 공개 실험판(자동 업데이트 없음, 세이프 브라우징 키 없음) 빌드인가.
+    pub public_alpha: bool,
+    /// 기기 간 동기화가 이 빌드에 들어 있는가.
+    pub device_sync_compiled: bool,
+}
+
 /// 메모리 양식의 칸들을 지금 값으로(`memory_from_form`이 읽는 모양). 칸 하나만 바꾸는 저장(`merge_only`)의 바탕이다.
 fn memory_form_of(p: &UserPrefs) -> Form {
     let mut f: Form = vec![("budget".into(), p.budget_mb.to_string()), ("freeze_after".into(), p.freeze_after_min.to_string()), ("max_tabs".into(), p.max_tabs.to_string())];
@@ -334,17 +372,28 @@ pub struct SettingsSite {
     token: String,
     shared: Arc<Mutex<Shared>>,
     runtime: tokio::runtime::Handle,
+    /// "보안 및 프라이버시" 칸의 빌드·실행 상태.
+    security: SecurityStatus,
+    /// 세이프 브라우징 켜짐을 그릴 때마다 다시 읽는 함수(앱이 준다). 없으면 `security.safebrowsing_enabled` 그대로다.
+    safebrowsing_probe: Option<fn() -> Option<bool>>,
 }
 
 impl SettingsSite {
     /// tokio 런타임 안에서 만든다(데이터 지우기를 그 런타임에서 돌린다). `base`는 `BASE`(제품)나 시험용 주소.
     pub fn new(base: &str, agent: Arc<Agent>) -> Arc<SettingsSite> {
+        SettingsSite::with_security(base, agent, SecurityStatus::default(), None)
+    }
+
+    /// `new`에 "보안 및 프라이버시" 칸의 상태를 더한다(앱). `safebrowsing_probe`는 세이프 브라우징 켜짐을 지금 읽는다(UI 스레드가 아니어도 부를 수 있어야 한다).
+    pub fn with_security(base: &str, agent: Arc<Agent>, security: SecurityStatus, safebrowsing_probe: Option<fn() -> Option<bool>>) -> Arc<SettingsSite> {
         Arc::new(SettingsSite {
             base: base.to_string(),
             agent,
             token: new_id(),
             shared: Arc::new(Mutex::new(Shared { flash: None, wipe: Wipe::Idle })),
             runtime: tokio::runtime::Handle::current(),
+            security,
+            safebrowsing_probe,
         })
     }
 
@@ -466,6 +515,11 @@ impl SettingsSite {
                 Ok(saved) => Flash::saved(saved, t::AI_SAVED),
                 Err(why) => Flash::warn(why),
             },
+            // AI 조종 양식과 같은 거래(읽기부터 봉인된 기록까지)로, 지금 값 위에 엄격한 설정만 얹는다
+            Action::AiStrict => match self.agent.update_settings(|current| Ok::<_, &'static str>(strict_ai(current))) {
+                Ok(saved) => Flash::saved(saved, t::AI_STRICT_SAVED),
+                Err(why) => Flash::warn(why),
+            },
             Action::ClientRevoke => match self.agent.revoke_client(field(form, "id").unwrap_or("")) {
                 Ok(gone) => Flash::ok(t::client_revoked(&gone.program)),
                 Err(_) => Flash::warn(t::CLIENT_MISSING),
@@ -549,6 +603,11 @@ impl SettingsSite {
         let ai = self.agent.settings_state();
         let (clients, clients_ignored) = self.agent.approved_clients();
         let keychain_ai_down = ai.locked && !ai.sealed_on_disk;
+        let mut security = self.security.clone();
+        if let Some(probe) = self.safebrowsing_probe {
+            security.safebrowsing_enabled = probe();
+        }
+        let vault_down = !controller.vault().persistent();
         Model {
             base: self.base.clone(),
             token: self.token.clone(),
@@ -556,8 +615,10 @@ impl SettingsSite {
             flash,
             wipe,
             wipe_until,
-            keychain_down: !controller.vault().persistent() || keychain_ai_down,
+            keychain_down: vault_down || keychain_ai_down,
             keychain_ai_down,
+            vault_down,
+            security,
             prefs: controller.prefs(),
             live: controller.live_apps(),
             ai,
@@ -628,6 +689,9 @@ pub(crate) struct Model {
     pub wipe_until: u64,
     pub keychain_down: bool,
     pub keychain_ai_down: bool,
+    /// 데이터 금고가 키체인 키 없이 메모리 전용으로 열렸다(`keychain_down`의 한 원인. AI 설정 기록만 못 읽은 경우는 들지 않는다).
+    pub vault_down: bool,
+    pub security: SecurityStatus,
     pub prefs: UserPrefs,
     pub live: Vec<(String, Entry)>,
     pub ai: SettingsState,
@@ -724,9 +788,62 @@ fn render_draft(m: &Model, draft: Option<(Action, &Form)>) -> String {
     render_memory(&mut h, m, form_for(Action::Memory));
     render_ai(&mut h, m, form_for(Action::Ai));
     render_clients(&mut h, m);
+    render_security(&mut h, m);
     render_wipe(&mut h, m);
     h.push_str("</main></body></html>");
     h
+}
+
+/// "보안 및 프라이버시" 칸의 항목들: (제목, 줄들). 이 화면(HTML)과 크롬 설정 화면 칸(`settings_view`)이 같은 목록을 그린다. 값은 모두 실제 상태에서 나온다.
+pub(crate) fn security_items(m: &Model) -> Vec<(&'static str, Vec<String>)> {
+    let s = &m.security;
+    let mut version = vec![t::security_version(&s.app_version, &s.engine_version)];
+    if s.public_alpha {
+        version.push(t::SECURITY_VERSION_ALPHA.to_string());
+    }
+    let vault = vec![(if m.vault_down { t::SECURITY_VAULT_DOWN } else { t::SECURITY_VAULT_ON }).to_string(), t::SECURITY_VAULT_SCOPE.to_string()];
+    // 기기 동기화가 들어 있으면 첫 줄이 그 연결을 말하므로, 둘째 줄은 "그 밖에는"으로 이어 서로 어긋나지 않게 한다
+    let net = if s.device_sync_compiled {
+        vec![t::SECURITY_NET_SYNC.to_string(), t::SECURITY_NET_SCOPE_SYNC.to_string()]
+    } else {
+        vec![t::SECURITY_NET_NO_SYNC.to_string(), t::SECURITY_NET_SCOPE.to_string()]
+    };
+    // 켜짐 값은 기본 프로필(전역 CEF 컨텍스트) 기준이다. 아직 읽지 못했으면(None) 켜져 있다고 하지 않는다
+    let sb = if !s.safebrowsing_available {
+        vec![t::SECURITY_SB_NO_KEY.to_string(), t::SECURITY_SB_ADVICE.to_string()]
+    } else {
+        vec![(match s.safebrowsing_enabled {
+            Some(true) => t::SECURITY_SB_ON,
+            Some(false) => t::SECURITY_SB_USER_OFF,
+            None => t::SECURITY_SB_CHECKING,
+        })
+        .to_string()]
+    };
+    let ai = &m.ai.effective;
+    let summary = t::security_ai_summary(
+        // 예전 설정 파일처럼 `share_user_profile`만 꺼 둔 것도 격리다(`AgentSettings::isolated`, 화면의 "AI 작업 창 분리" 칸과 같다)
+        if ai.isolated() { t::SECURITY_AI_ISOLATED } else { t::SECURITY_AI_SHARED },
+        if ai.hide_sensitive_sites { t::SECURITY_AI_HIDDEN } else { t::SECURITY_AI_SHOWN },
+        if !ai.read_user_tabs || !ai.control_user_tabs { t::SECURITY_AI_BLOCKED } else { t::SECURITY_AI_ALLOWED },
+        &if ai.egress_lock_minutes > 0 { t::security_ai_egress(ai.egress_lock_minutes) } else { t::SECURITY_AI_EGRESS_OFF.to_string() },
+    );
+    vec![
+        (t::SECURITY_VERSION_TITLE, version),
+        (t::SECURITY_VAULT_TITLE, vault),
+        (t::SECURITY_NET_TITLE, net),
+        (t::SECURITY_SB_TITLE, sb),
+        (t::SECURITY_AI_TITLE, vec![t::SECURITY_AI_SOCKET.to_string(), summary]),
+    ]
+}
+
+/// 상태만 보여 주는 칸(바꾸는 양식이 없다).
+fn render_security(h: &mut String, m: &Model) {
+    let _ = write!(h, "<section id=\"security\"><h2>{}</h2><p class=\"note\">{}</p><ul class=\"rows\">", esc(t::SECURITY_TITLE), esc(t::SECURITY_DESC));
+    for (title, lines) in security_items(m) {
+        let lines: String = lines.iter().map(|l| format!("<i>{}</i>", esc(l))).collect();
+        let _ = write!(h, "<li><span class=\"t\"><b>{}</b>{lines}</span></li>", esc(title));
+    }
+    h.push_str("</ul></section>");
 }
 
 fn render_never(h: &mut String, m: &Model) {
@@ -948,6 +1065,19 @@ fn render_ai(h: &mut String, m: &Model, draft: Option<&Form>) {
     if m.clients_ignored > 0 {
         let _ = write!(h, "<div class=\"banner warn\">{}</div>", esc(&t::tampered_clients(m.clients_ignored)));
     }
+    // 엄격한 AI 보안: 아직 아니면 한 번에 켜는 단추(지금 값 위에 얹는다, `strict_ai`), 이미 그렇다면 알림만
+    if is_strict_ai(s) {
+        let _ = write!(h, "<ul class=\"rows\"><li><span class=\"t\"><b>{}</b><i>{}</i></span></li></ul>", esc(t::AI_STRICT_TITLE), esc(t::AI_STRICT_ON));
+    } else {
+        let _ = write!(
+            h,
+            "<ul class=\"rows\"><li><span class=\"t\"><b>{}</b><i>{}</i></span>{}<button type=\"submit\">{}</button></form></li></ul>",
+            esc(t::AI_STRICT_TITLE),
+            esc(t::AI_STRICT_DESC),
+            form_open(&m.base, "ai-strict", &m.token, "inline"),
+            esc(t::AI_STRICT_BUTTON)
+        );
+    }
     h.push_str(&form_open(&m.base, "ai", &m.token, ""));
     for (key, name, desc) in t::AI_TOGGLES {
         // This page has no scripts: enabling read and saving unlocks the action checkbox.
@@ -1040,6 +1170,8 @@ mod tests {
             wipe_until: 0,
             keychain_down: false,
             keychain_ai_down: false,
+            vault_down: false,
+            security: SecurityStatus { app_version: "0.1.0".into(), engine_version: "Chromium 156.0.8078.88".into(), ..SecurityStatus::default() },
             prefs: UserPrefs { never_freeze: vec!["mail.google.com".into(), "<b>x</b>.com".into()], budget_mb: 500, deep_sleep: true, ..UserPrefs::default() },
             live: vec![("chat.example.com".into(), Entry { reason: Reason::TitleWhileHidden, since: 0, seen: 9_000_000 })],
             ai: SettingsState { effective: AgentSettings::default(), ignored: vec![], locked: true, sealed_on_disk: true },
@@ -1058,7 +1190,7 @@ mod tests {
 
     #[test]
     fn only_post_changes_things_and_get_to_an_action_changes_nothing() {
-        let all = ["never-add", "never-remove", "live-forget", "live-detect", "memory", "ai", "ai-reseal", "client-revoke", "wipe"];
+        let all = ["never-add", "never-remove", "live-forget", "live-detect", "memory", "ai", "ai-reseal", "ai-strict", "client-revoke", "wipe"];
         for a in all {
             let url = format!("{B}{a}");
             assert!(matches!(route(B, "POST", &url), Route::Action(_)), "{a}");
@@ -1249,7 +1381,8 @@ mod tests {
         assert!(html.contains("&lt;b&gt;x&lt;/b&gt;.com") && !html.contains("<b>x</b>.com"));
         // 바꾸는 양식은 모두 POST이고 열쇠가 실린다: 양식 수 = 열쇠 수
         let forms = html.matches("<form ").count();
-        assert_eq!(forms, 8);
+        // 기본 AI 설정은 엄격하지 않아 "엄격한 보안 적용" 양식이 하나 더 있다
+        assert_eq!(forms, 9);
         assert_eq!(html.matches("method=\"post\"").count(), forms);
         assert_eq!(html.matches(&format!("name=\"t\" value=\"{TOKEN}\"")).count(), forms);
         assert!(!html.contains("method=\"get\""));
@@ -1541,5 +1674,107 @@ mod tests {
         // 메모리: 깊은 잠 하나만 켜면 다른 창에서 고른 예산은 그대로
         let deep = merge_only(memory_form_of(&prefs), &form(&[("deep", "1")]), &["deep".to_string()]);
         assert_eq!(memory_from_form(&deep, &prefs).unwrap(), UserPrefs { deep_sleep: true, ..prefs.clone() });
+    }
+
+    /// 엄격한 AI 보안은 다섯 값만 바꾸고(데이터 전송 확인은 15분보다 짧을 때만 늘린다) 사용자의 나머지 값은 그대로 둔다.
+    #[test]
+    fn the_strict_preset_changes_only_the_strict_fields() {
+        let cur = AgentSettings {
+            sensitive_sites: vec!["bank.example".into()],
+            login_sites: vec!["mail.example".into()],
+            busy_secs: 900,
+            snapshot_max_chars: 777,
+            allow_eval: true,
+            allow_local_urls: true,
+            inherit_clients: true,
+            read_user_tabs: true,
+            egress_lock_minutes: 0,
+            ..AgentSettings::default()
+        };
+        assert!(!is_strict_ai(&cur));
+        let s = strict_ai(&cur);
+        assert!(is_strict_ai(&s) && s.isolated());
+        assert_eq!(
+            s,
+            AgentSettings { isolate_workspaces: true, share_user_profile: false, hide_sensitive_sites: true, hide_user_tab_values: true, control_user_tabs: false, egress_lock_minutes: 15, ..cur.clone() }
+        );
+        // 이미 더 긴 전송 확인 시간은 줄이지 않는다
+        assert_eq!(strict_ai(&AgentSettings { egress_lock_minutes: 60, ..cur.clone() }).egress_lock_minutes, 60);
+        // 하나라도 빠지면 엄격하지 않다
+        for weak in [
+            AgentSettings { control_user_tabs: true, ..s.clone() },
+            AgentSettings { egress_lock_minutes: 14, ..s.clone() },
+            AgentSettings { share_user_profile: true, ..s.clone() },
+            AgentSettings { hide_user_tab_values: false, ..s.clone() },
+        ] {
+            assert!(!is_strict_ai(&weak));
+        }
+        // 화면: 엄격하지 않으면 단추(양식), 엄격하면 알림만
+        let html = render(&model());
+        assert!(html.contains(&format!("action=\"{B}ai-strict\"")) && html.contains(t::AI_STRICT_BUTTON) && !html.contains(t::AI_STRICT_ON));
+        let mut m = model();
+        m.ai.effective = strict_ai(&m.ai.effective);
+        let html = render(&m);
+        assert!(!html.contains("ai-strict") && html.contains(t::AI_STRICT_ON));
+        let v = crate::settings_view::view(&m);
+        let ai = v["cards"].as_array().unwrap().iter().find(|c| c["id"] == "ai").unwrap();
+        assert!(ai["rows"].as_array().unwrap().iter().all(|r| r["button"]["action"] != "ai-strict"));
+        let v = crate::settings_view::view(&model());
+        let ai = v["cards"].as_array().unwrap().iter().find(|c| c["id"] == "ai").unwrap();
+        let row = ai["rows"].as_array().unwrap().iter().find(|r| r["button"]["action"] == "ai-strict").unwrap();
+        assert_eq!((&row["kind"], &row["title"], &row["button"]["fields"]), (&serde_json::json!("item"), &serde_json::json!(t::AI_STRICT_TITLE), &serde_json::json!({})));
+        assert_eq!(crate::settings_view::card_of(Action::AiStrict), "ai");
+    }
+
+    /// "보안 및 프라이버시" 칸은 실제 상태를 그대로 보여 준다(키 없는 공개 실험판, 꺼진 세이프 브라우징, 메모리 전용 금고, AI 설정 요약).
+    #[test]
+    fn the_security_card_reports_the_real_state() {
+        let mut m = model();
+        let text = |m: &Model| security_items(m).into_iter().flat_map(|(title, lines)| std::iter::once(title.to_string()).chain(lines)).collect::<Vec<_>>();
+        let lines = text(&m);
+        assert!(lines.contains(&"TabRipple Desktop v0.1.0 · Chromium 156.0.8078.88".to_string()));
+        assert!(!lines.contains(&t::SECURITY_VERSION_ALPHA.to_string()));
+        assert!(lines.contains(&t::SECURITY_VAULT_ON.to_string()) && lines.contains(&t::SECURITY_NET_NO_SYNC.to_string()));
+        assert!(lines.contains(&t::SECURITY_SB_NO_KEY.to_string()) && lines.contains(&t::SECURITY_SB_ADVICE.to_string()));
+        // 기본 AI 설정: 공유 프로필, 민감 사이트 표시, 내 탭 조작 허용, 전송 확인 꺼짐
+        assert!(lines.contains(&"현재 설정: 작업공간 기본 프로필 공유, 민감 사이트 표시, 사용자 탭 조작 허용, 데이터 반출 잠금 꺼짐".to_string()), "{lines:?}");
+        m.security = SecurityStatus { public_alpha: true, device_sync_compiled: true, safebrowsing_available: true, safebrowsing_enabled: Some(false), ..m.security.clone() };
+        m.vault_down = true;
+        m.ai.effective = strict_ai(&m.ai.effective);
+        let lines = text(&m);
+        assert!(lines.contains(&t::SECURITY_VERSION_ALPHA.to_string()) && lines.contains(&t::SECURITY_VAULT_DOWN.to_string()) && lines.contains(&t::SECURITY_NET_SYNC.to_string()));
+        assert!(lines.contains(&t::SECURITY_SB_USER_OFF.to_string()) && !lines.contains(&t::SECURITY_SB_ADVICE.to_string()));
+        assert!(lines.contains(&"현재 설정: 작업공간 격리됨, 민감 사이트 숨김, 사용자 탭 조작 차단, 데이터 반출 잠금 15분".to_string()), "{lines:?}");
+        // 키가 있을 때: 읽은 값 그대로(읽지 못했으면 켜져 있다고 하지 않는다), 없을 때: 키 없음 두 줄
+        let sb_lines = |m: &Model| security_items(m).into_iter().find(|(title, _)| *title == t::SECURITY_SB_TITLE).unwrap().1;
+        for (enabled, want) in [(None, t::SECURITY_SB_CHECKING), (Some(true), t::SECURITY_SB_ON), (Some(false), t::SECURITY_SB_USER_OFF)] {
+            m.security.safebrowsing_enabled = enabled;
+            assert_eq!(sb_lines(&m), vec![want.to_string()], "{enabled:?}");
+        }
+        m.security.safebrowsing_available = false;
+        for enabled in [None, Some(true), Some(false)] {
+            m.security.safebrowsing_enabled = enabled;
+            assert_eq!(sb_lines(&m), vec![t::SECURITY_SB_NO_KEY.to_string(), t::SECURITY_SB_ADVICE.to_string()], "{enabled:?}");
+        }
+        m.security.safebrowsing_available = true;
+        m.security.safebrowsing_enabled = Some(true);
+        // 기기 동기화 유무에 따라 외부 통신 둘째 줄이 첫 줄과 어긋나지 않는다
+        let net_lines = |m: &Model| security_items(m).into_iter().find(|(title, _)| *title == t::SECURITY_NET_TITLE).unwrap().1;
+        assert_eq!(net_lines(&m), vec![t::SECURITY_NET_SYNC.to_string(), t::SECURITY_NET_SCOPE_SYNC.to_string()]);
+        m.security.device_sync_compiled = false;
+        assert_eq!(net_lines(&m), vec![t::SECURITY_NET_NO_SYNC.to_string(), t::SECURITY_NET_SCOPE.to_string()]);
+        m.security.device_sync_compiled = true;
+        // 이 화면과 크롬 설정 화면 칸이 같은 줄을 그린다(상태 칸에는 단추가 없다)
+        let html = render(&m);
+        assert!(html.contains("<section id=\"security\">") && html.contains(&esc(t::SECURITY_SB_ON)));
+        let v = crate::settings_view::view(&m);
+        let card = v["cards"].as_array().unwrap().iter().find(|c| c["id"] == "security").unwrap();
+        assert_eq!(card["title"], t::SECURITY_TITLE);
+        let rows = card["rows"].as_array().unwrap();
+        assert!(rows.iter().all(|r| r["button"].is_null() && matches!(r["kind"].as_str(), Some("note" | "item"))));
+        assert_eq!(rows.iter().filter(|r| r["kind"] == "item").count(), 5);
+        // 크롬 설정 화면 칸도 같은 외부 통신 줄(동기화가 들어 있는 판의 "그 밖에는")을 그린다
+        let net = rows.iter().find(|r| r["title"] == t::SECURITY_NET_TITLE).unwrap();
+        assert_eq!(net["lines"], serde_json::json!([t::SECURITY_NET_SYNC, t::SECURITY_NET_SCOPE_SYNC]));
     }
 }

@@ -192,8 +192,103 @@ fn save_evidence(url: &str, content_type: &str, body: &str) -> bool {
     !named_non_save && ops.iter().any(|op| op_saves(op))
 }
 
+/// 로그인·인증·결제를 가리키는 주소 낱말(경로 조각·질의 이름). 이런 곳으로 가는 본문은 비밀번호·인증 코드·카드 번호일 수 있어 메모리에도 쥐지 않는다.
+/// 낱말 조각 하나가 그대로 이 낱말이거나, 이웃한 두 조각을 이은 것이 이 낱말일 때만 본다(`sign-in`·`signIn` → `signin`, `credit_card` → `creditcard`).
+/// `session`·`reset`·`card`처럼 보통 저장에도 흔한 낱말은 넣지 않는다(초안 세션, 필터 초기화, 칸반 카드).
+const SENSITIVE_PATH_WORDS: [&str; 37] = [
+    "login", "logon", "signin", "auth", "oauth", "oidc", "sso", "saml", "password", "passwd", "passcode", "passkey", "webauthn", "fido", "otp", "totp", "mfa", "2fa",
+    "unlock", "recover", "recovery", "iforgot", "challenge", "token", "checkout", "payment", "billing", "srp", "appleauth", "credential", "credentials", "creditcard",
+    "cardnumber", "cvv", "cvc", "payments", "passwords",
+];
+
+/// 낱말 조각들과 이웃한 두 조각을 이은 것.
+fn words_and_pairs(name: &str) -> Vec<String> {
+    let w = name_words(name);
+    let pairs = w.windows(2).map(|p| format!("{}{}", p[0], p[1]));
+    w.iter().cloned().chain(pairs).collect()
+}
+
+/// 주소가 로그인·인증·결제 쪽을 가리키는가: 경로 조각이나 질의 이름에 그런 낱말이 있다. 질의 값은 보지 않는다(사용자가 쓴 글일 수 있다).
+/// 질의 이름 `token`은 빼고 본다: 보통 저장 요청도 CSRF 토큰(`?atl_token=`)을 질의에 싣고, 그 본문은 사용자가 쓴 글이지 자격 증명이 아니다.
+fn names_a_sensitive_endpoint(url: &str) -> bool {
+    let Ok(u) = url::Url::parse(url) else { return false };
+    // 판 번호가 붙은 낱말(`oauth2`, `login2`)도 같은 낱말로 본다
+    let hit = |name: &str, skip_token: bool| {
+        words_and_pairs(name).iter().any(|w| {
+            let bare = w.trim_end_matches(|c: char| c.is_ascii_digit());
+            let named = |x: &str| SENSITIVE_PATH_WORDS.contains(&x) && !(skip_token && x == "token");
+            named(w) || named(bare) || has_password_stem(w)
+        })
+    };
+    hit(u.path(), false) || u.query_pairs().any(|(k, _)| hit(&k, true))
+}
+
+/// 본문 항목 이름 가운데 자격 증명·결제 정보를 가리키는 낱말(낱말 조각 하나 또는 이웃한 두 조각을 이은 것).
+const SENSITIVE_KEY_WORDS: [&str; 26] = [
+    "password", "passwd", "passcode", "pwd", "secret", "clientsecret", "totp", "otp", "mfa", "cvv", "cvc", "csc", "cardnumber", "creditcard", "passkey", "credential",
+    "credentials", "privatekey", "accesstoken", "refreshtoken", "idtoken", "authcode", "securitycode", "newpassword", "currentpassword", "oldpassword",
+];
+/// 이름 전체가 이것일 때만 보는 짧은 이름: 다른 뜻으로도 흔해서(고정 표시 `pin`, 지도 이동 `pan`) 값이 숫자일 때만 비밀로 본다.
+const SENSITIVE_DIGIT_KEYS: [&str; 2] = ["pin", "pan"];
+/// JSON 본문을 들여다보는 깊이.
+const SENSITIVE_DEPTH: usize = 6;
+
+/// 항목 이름과 값이 자격 증명·결제 정보처럼 보이는가. 값이 비었거나(바꾸지 않은 비밀번호 칸) 참·거짓·null이면(`mfa_enabled: true`) 비밀이 실려 있지 않다.
+fn sensitive_field(key: &str, value: &Value) -> bool {
+    let carries = match value {
+        Value::String(s) => !s.is_empty(),
+        Value::Number(_) | Value::Array(_) | Value::Object(_) => true,
+        Value::Bool(_) | Value::Null => false,
+    };
+    if !carries {
+        return false;
+    }
+    let flat: String = key.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_ascii_lowercase();
+    if SENSITIVE_DIGIT_KEYS.contains(&flat.as_str()) {
+        return match value {
+            Value::Number(_) => true,
+            Value::String(s) => s.chars().filter(|c| !matches!(c, ' ' | '-')).all(|c| c.is_ascii_digit()),
+            _ => false,
+        };
+    }
+    SENSITIVE_KEY_WORDS.contains(&flat.as_str()) || has_password_stem(&flat) || words_and_pairs(key).iter().any(|w| SENSITIVE_KEY_WORDS.contains(&w.as_str()))
+}
+
+/// 낱말로 끊기지 않게 붙여 쓴 이름(`confirmpassword`, `userpasswd`)도 잡는 비밀번호 줄기. 다른 뜻으로 쓰일 일이 거의 없는 긴 줄기만 둔다.
+fn has_password_stem(flat: &str) -> bool {
+    ["password", "passwd", "passcode", "passphrase"].iter().any(|s| flat.contains(s))
+}
+
+fn json_has_sensitive_key(v: &Value, depth: usize) -> bool {
+    if depth > SENSITIVE_DEPTH {
+        return false;
+    }
+    match v {
+        Value::Object(m) => m.iter().any(|(k, x)| sensitive_field(k, x) || json_has_sensitive_key(x, depth + 1)),
+        Value::Array(a) => a.iter().any(|x| json_has_sensitive_key(x, depth + 1)),
+        _ => false,
+    }
+}
+
+/// 본문에 자격 증명·결제 정보 항목(비밀번호, 인증 코드, 카드 번호 …)이 실려 있는가. JSON(객체·객체의 배열, 안쪽까지)과 폼 인코딩 본문의 항목 이름을 본다.
+/// 사용자가 쓴 값은 이름으로 보지 않는다.
+fn body_looks_sensitive(content_type: &str, body: &str) -> bool {
+    let ct = content_type.to_ascii_lowercase();
+    let t = body.trim_start();
+    if ct.contains("json") || t.starts_with('{') || t.starts_with('[') {
+        if let Ok(v) = serde_json::from_str::<Value>(body) {
+            return json_has_sensitive_key(&v, 0);
+        }
+    }
+    if ct.contains("x-www-form-urlencoded") {
+        return url::form_urlencoded::parse(body.as_bytes()).any(|(k, v)| sensitive_field(&k, &Value::String(v.into_owned())));
+    }
+    false
+}
+
 /// `requestWillBeSent` 이벤트에서 건을 만든다. 쓰기 요청이 아니거나, `fetch`·XHR이 아니거나, 다른 출처로 갔거나, 본문이 없거나 한도를 넘거나,
 /// 이름으로 보아 저장이 아니면(미리 보기·검사·제안·찾기, `save_evidence`) None.
+/// 로그인·인증·결제 주소로 갔거나 본문에 자격 증명·결제 항목이 있어도 None: 그런 본문은 메모리에도 쥐지 않는다(입력 중 표시가 남아 탭을 얼리지 않을 뿐이다).
 pub fn from_event(p: &Value) -> Option<Write> {
     if !matches!(p.get("type").and_then(Value::as_str)?, "XHR" | "Fetch") {
         return None;
@@ -212,6 +307,9 @@ pub fn from_event(p: &Value) -> Option<Write> {
     if body.len() > MAX_BODY {
         return None;
     }
+    if names_a_sensitive_endpoint(url) || body_looks_sensitive(header(request, "content-type"), &body) {
+        return None;
+    }
     // 글을 그대로 싣고 200으로 끝나도 저장이 아닌 요청(마크다운 미리 보기, 검증, 자동 완성 …)은 근거가 되지 않는다. GraphQL은 저장인 작업이 있어야 한다
     if !save_evidence(url, header(request, "content-type"), &body) {
         return None;
@@ -228,15 +326,37 @@ pub fn from_event(p: &Value) -> Option<Write> {
     })
 }
 
+/// 탭의 지금 주 프레임 문서가 `no-store` 응답이었다(`doc::note_network`가 적은 것). 응답을 아직 못 봤거나 모르면 아니다.
+fn current_doc_is_no_store(st: &crate::controller::State, tab: &str) -> bool {
+    let Some(loader) = st.cur_loader.get(tab) else { return false };
+    st.docs.get(tab).and_then(|d| d.iter().find(|(l, _)| l == loader)).is_some_and(|(_, i)| i.no_store == Some(true))
+}
+
+/// 이 쓰기 요청을 보낸 프레임의 문서가 `no-store` 응답이었는가. 프레임마다 그 프레임 문서의 응답이 가른다(`State::frame_no_store`):
+/// 캐시되는 페이지 안의 no-store iframe은 쥐지 않고, no-store 페이지 안의 캐시되는 편집기 iframe의 저장은 쥔다.
+/// 탭의 주 프레임은 로더 id로 찾은 지금 문서의 기록이 더 정확하다(뒤로-앞으로 캐시에서 돌아온 문서는 새 응답이 없다). 모르는 하위 프레임은 탭 세션이 보낸 것만 주 문서를 따르고,
+/// 다른 프로세스 iframe 세션이 보낸 것은 주 문서와 무관하니 no-store가 아니다.
+fn write_is_no_store(st: &crate::controller::State, tab: &str, session: &str, frame: Option<&str>) -> bool {
+    let top = st.tab_of_session.contains_key(session);
+    match frame {
+        Some(f) if f != tab => match st.frame_no_store.get(&(tab.to_string(), f.to_string())) {
+            Some(&no_store) => no_store,
+            None => top && current_doc_is_no_store(st, tab),
+        },
+        _ => top && current_doc_is_no_store(st, tab),
+    }
+}
+
 impl Inner {
     /// 탭 세션(또는 그 iframe 세션)의 `Network` 이벤트 하나를 쓰기 요청 표에 반영한다.
     pub(crate) fn note_write(&self, session: Option<&str>, method: &str, p: &Value) {
         let Some(request) = p.get("requestId").and_then(Value::as_str) else { return };
         let mut st = self.st.lock().unwrap();
-        let Some(tab) = session.and_then(|s| st.tab_of_session.get(s).or_else(|| st.child_sessions.get(s))).cloned() else { return };
+        let Some((sess, tab)) = session.and_then(|s| Some((s, st.tab_of_session.get(s).or_else(|| st.child_sessions.get(s))?.clone()))) else { return };
         match method {
             "Network.requestWillBeSent" => {
-                let w = from_event(p);
+                // `no-store` 문서(은행·결제·계정 화면이 흔히 그렇다)에서 나간 본문은 쥐지 않는다. 같은 요청 id의 앞선 건은 그래도 지운다(`sent(None)`)
+                let w = if write_is_no_store(&st, &tab, sess, p.get("frameId").and_then(Value::as_str)) { None } else { from_event(p) };
                 // 쥘 것도 지울 것도 없으면 표를 만들지 않는다(요청 대부분이 GET이다)
                 if w.is_some() || st.writes.contains_key(&tab) {
                     st.writes.entry(tab).or_default().sent(w, request);
@@ -351,6 +471,112 @@ mod tests {
         assert_eq!(graphql_head("  {\n issue { id } }"), Some("{"));
         assert_eq!(graphql_head("# c\n fragment F on T { id }"), Some("fragment"));
         assert_eq!(graphql_head("select 1"), None);
+    }
+
+    /// 로그인·인증·결제 주소로 간 본문은 저장 근거로도 쥐지 않는다(메모리에 비밀번호·인증 코드·카드 번호를 남기지 않는다).
+    #[test]
+    fn auth_and_payment_endpoints_are_never_kept() {
+        let post = |url: &str, doc: &str| from_event(&event("1", "Fetch", "POST", url, doc, Some("{\"note\":\"x\"}")));
+        for (url, doc) in [
+            ("https://idmsa.apple.com/appleauth/auth/signin?isRememberMeEnabled=true", "https://idmsa.apple.com/appleauth/auth/authorize/signin"),
+            ("https://idmsa.apple.com/appleauth/auth/signin/init", "https://idmsa.apple.com/"),
+            ("https://idmsa.apple.com/appleauth/auth/verify/trusteddevice/securitycode", "https://idmsa.apple.com/"),
+            ("https://a.test/oauth/authorize", "https://a.test/"),
+            ("https://a.test/oauth2/token", "https://a.test/"),
+            ("https://a.test/api/login", "https://a.test/"),
+            ("https://a.test/users/sign-in", "https://a.test/"),
+            ("https://a.test/users/sign_in", "https://a.test/"),
+            ("https://a.test/session/new?signIn=1", "https://a.test/"),
+            ("https://a.test/account/password/change", "https://a.test/"),
+            ("https://a.test/account/resetPassword", "https://a.test/"),
+            ("https://a.test/api/auth/srp/complete", "https://a.test/"),
+            ("https://a.test/api/2fa/verify", "https://a.test/"),
+            ("https://a.test/mfa/totp", "https://a.test/"),
+            ("https://a.test/webauthn/assertion", "https://a.test/"),
+            ("https://a.test/iforgot/verify/phone", "https://a.test/"),
+            ("https://a.test/checkout/complete", "https://a.test/"),
+            ("https://a.test/api/payment-methods", "https://a.test/"),
+            ("https://a.test/billing/update", "https://a.test/"),
+            ("https://a.test/api/creditCard/add", "https://a.test/"),
+            ("https://a.test/oauth2/authorize", "https://a.test/"),
+            ("https://a.test/api/save?password=x", "https://a.test/"),
+        ] {
+            assert!(post(url, doc).is_none(), "{url}");
+        }
+        // 질의 이름의 `token`(CSRF 토큰)만으로는 막지 않는다. 질의 값은 이름이 아니다
+        assert!(post("https://a.test/rest/api/save?atl_token=abc", "https://a.test/").is_some());
+        assert!(post("https://a.test/api/notes/save?title=login%20password", "https://a.test/").is_some());
+    }
+
+    /// 본문 항목 이름이 비밀번호·인증 코드·카드 번호를 가리키면(안쪽 객체·배열, 폼 인코딩 포함) 쥐지 않는다. 사용자가 쓴 값에 그런 낱말이 있는 것은 상관없다.
+    #[test]
+    fn bodies_carrying_credentials_or_card_data_are_never_kept() {
+        let doc = "https://a.test/settings";
+        let json_post = |body: &str| from_event(&event("1", "Fetch", "POST", "https://a.test/api/profile", doc, Some(body)));
+        for body in [
+            r#"{"email":"a@b.c","password":"hunter2"}"#,
+            r#"{"user":{"name":"x","password":"hunter2"}}"#,
+            r#"[{"op":"x","data":{"newPassword":"n","currentPassword":"o"}}]"#,
+            r#"{"confirmpassword":"hunter2"}"#,
+            r#"{"code":{"totp":"123456"}}"#,
+            r#"{"card_number":"4111111111111111","exp":"12/30"}"#,
+            r#"{"payment":{"cvc":"123"}}"#,
+            r#"{"client_secret":"s"}"#,
+            r#"{"refresh_token":"r"}"#,
+            r#"{"pin":"1234"}"#,
+            r#"{"operationName":"Login","variables":{"input":{"username":"u","password":"p"}},"query":"mutation Login { x }"}"#,
+        ] {
+            assert!(json_post(body).is_none(), "{body}");
+        }
+        // JSON을 `text/plain`으로 보내도 본문을 본다
+        let mut e = event("1", "Fetch", "POST", "https://a.test/api/profile", doc, Some(r#"{"password":"hunter2"}"#));
+        e["request"]["headers"]["Content-Type"] = json!("text/plain;charset=UTF-8");
+        assert!(from_event(&e).is_none(), "a JSON body sent as text");
+        let form = |body: &str| {
+            let mut e = event("1", "XHR", "POST", "https://a.test/api/profile", doc, Some(body));
+            e["request"]["headers"]["Content-Type"] = json!("application/x-www-form-urlencoded; charset=UTF-8");
+            from_event(&e)
+        };
+        for body in ["user=a&password=hunter2", "user%5Bpassword%5D=hunter2", "otp=123456", "card_number=4111111111111111", "cvv=123"] {
+            assert!(form(body).is_none(), "{body}");
+        }
+        // 비밀이 실려 있지 않은 항목(바꾸지 않은 비밀번호 칸, 설정 토글)과 비슷한 다른 뜻의 이름, 값에만 든 낱말
+        assert!(json_post(r#"{"name":"x","password":"","mfa_enabled":true,"pin":true,"pinned":true,"csrf_token":"t"}"#).is_some());
+        assert!(json_post(r#"{"title":"my password notes","body":"the login page needs a new card"}"#).is_some());
+        assert!(form("title=password+ideas&csrf_token=abc&pin=on").is_some());
+    }
+
+    /// 보통의 초안·문서 저장은 그대로 근거가 된다.
+    #[test]
+    fn ordinary_document_saves_are_still_kept() {
+        let doc = "https://a.test/notes/1";
+        for url in [
+            "https://a.test/api/drafts",
+            "https://a.test/api/notes/save",
+            "https://a.test/api/boards/3/cards/9",
+            "https://a.test/api/session/draft",
+            "https://a.test/api/filters/reset",
+            "https://a.test/api/authors/7",
+            "https://a.test/blog/info/save",
+        ] {
+            assert!(from_event(&event("1", "Fetch", "POST", url, doc, Some(r#"{"title":"t","body":"my draft"}"#))).is_some(), "{url}");
+        }
+        let gql = r#"{"operationName":"SaveNote","query":"mutation SaveNote($b: String!) { save(body: $b) { id } }","variables":{"b":"my draft","noteId":"1"}}"#;
+        assert!(from_event(&event("2", "Fetch", "POST", "https://a.test/graphql", doc, Some(gql))).is_some(), "a GraphQL SaveNote");
+    }
+
+    #[test]
+    fn the_current_document_no_store_mark_is_read_from_the_tab_docs() {
+        let mut st = crate::controller::State::default();
+        assert!(!current_doc_is_no_store(&st, "A"), "unknown document");
+        let info = |no_store| crate::doc::DocInfo { post: false, no_store, status: Some(200) };
+        st.docs.insert("A".into(), vec![("L1".into(), info(Some(true))), ("L2".into(), info(Some(false))), ("L3".into(), info(None))]);
+        st.cur_loader.insert("A".into(), "L1".into());
+        assert!(current_doc_is_no_store(&st, "A"));
+        st.cur_loader.insert("A".into(), "L2".into());
+        assert!(!current_doc_is_no_store(&st, "A"));
+        st.cur_loader.insert("A".into(), "L3".into());
+        assert!(!current_doc_is_no_store(&st, "A"), "no response seen yet");
     }
 
     #[test]

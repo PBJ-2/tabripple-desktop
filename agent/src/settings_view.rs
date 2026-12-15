@@ -5,7 +5,7 @@
 //! - `note`(설명 글), `warn`(경고 글, `items`·`button`이 붙을 수 있다)
 //! - `toggle`(켜고 끄기: `form`·`name`·`label`·`desc`·`on`), `select`(고르기: `form`·`name`·`label`·`desc`·`options`)
 //! - `text`(여러 줄 사이트 목록: `form`·`name`·`label`·`desc`·`value`), `save`(그 양식을 지금 칸 값으로 저장하는 단추)
-//! - `item`(목록 항목: `title`·`lines`·`button`), `add`(입력 칸과 추가 단추: `action`·`name`·`placeholder`·`button`)
+//! - `item`(목록 항목: `title`·`lines`·`button`, 상태만 보이는 항목은 `button`이 없다), `add`(입력 칸과 추가 단추: `action`·`name`·`placeholder`·`button`)
 //! - `wipe`(지우기 단추와 확인 창의 문구)
 //!
 //! 단추(`button`)는 `{ action, fields, label }`이다: 누르면 `action`(양식 주소의 끝, `settings_page::Action`)으로 `fields`를 보낸다.
@@ -22,7 +22,7 @@ pub(crate) fn card_of(action: Action) -> &'static str {
         Action::NeverAdd | Action::NeverRemove => "never",
         Action::LiveForget | Action::LiveDetect => "live",
         Action::Memory => "memory",
-        Action::Ai | Action::AiReseal => "ai",
+        Action::Ai | Action::AiReseal | Action::AiStrict => "ai",
         Action::ClientRevoke => "clients",
         Action::Wipe => "wipe",
     }
@@ -52,7 +52,7 @@ pub(crate) fn view(m: &Model) -> Value {
         }
         banners.push(json!({ "kind": "warn", "text": text }));
     }
-    let cards = vec![never(m), live(m), memory(m), ai(m), clients(m), wipe(m)];
+    let cards = vec![never(m), live(m), memory(m), ai(m), clients(m), security(m), wipe(m)];
     json!({ "banners": banners, "cards": cards })
 }
 
@@ -118,6 +118,12 @@ fn ai(m: &Model) -> Value {
     if m.clients_ignored > 0 {
         rows.push(json!({ "kind": "warn", "text": t::tampered_clients(m.clients_ignored) }));
     }
+    // 엄격한 AI 보안: 아직 아니면 한 번에 켜는 단추, 이미 그렇다면 단추 없는 항목
+    if page::is_strict_ai(s) {
+        rows.push(json!({ "kind": "item", "title": t::AI_STRICT_TITLE, "lines": [t::AI_STRICT_ON] }));
+    } else {
+        rows.push(json!({ "kind": "item", "title": t::AI_STRICT_TITLE, "lines": [t::AI_STRICT_DESC], "button": button("ai-strict", json!({}), t::AI_STRICT_BUTTON) }));
+    }
     for (key, name, desc) in t::AI_TOGGLES {
         rows.push(json!({ "kind": "toggle", "form": "ai", "name": key, "label": name, "desc": desc, "on": page::ai_toggle_on(s, key),
             "disabled": key == "control_user_tabs" && !s.user_tabs_visible() }));
@@ -141,6 +147,15 @@ fn clients(m: &Model) -> Value {
         rows.push(json!({ "kind": "item", "title": c.program, "lines": lines, "button": button("client-revoke", json!({ "id": c.id }), t::PAIR_REVOKE) }));
     }
     json!({ "id": "clients", "title": t::PAIR_TITLE, "rows": rows })
+}
+
+/// 상태만 보여 주는 칸: 단추 없는 항목들(`settings_page::security_items`, 설정 화면 HTML과 같은 줄).
+fn security(m: &Model) -> Value {
+    let mut rows = vec![note(t::SECURITY_DESC)];
+    for (title, lines) in page::security_items(m) {
+        rows.push(json!({ "kind": "item", "title": title, "lines": lines }));
+    }
+    json!({ "id": "security", "title": t::SECURITY_TITLE, "rows": rows })
 }
 
 fn wipe(m: &Model) -> Value {

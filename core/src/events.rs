@@ -24,6 +24,9 @@ fn s<'a>(v: &'a Value, path: &str) -> Option<&'a str> {
 const GONE_MEMORY_MS: u64 = 60_000;
 /// 앱이 맨 앞이 아닐 때 살림·화면 주기 작업의 간격(ms). 사용자가 탭을 다루지 않는 동안 CDP 왕복을 줄인다. 동결 계획은 늦추지 않는다.
 const INACTIVE_TICK_MS: u64 = 5_000;
+/// 멈춘 채 붙은 대상(새 탭·팝업·다른 프로세스의 iframe)에 도구를 심는 일을 기다리는 한도. 넘기면 먼저 출발시키고 심는 일은 이어서 마친다(`adopt`, `on_child_attached`).
+/// 출발시키지 않은 대상은 명령에 답하지 않을 수 있어(CDP 한 번에 30초까지 기다린다) 페이지가 그동안 멈춰 선다.
+pub(crate) const RESUME_BOUND: Duration = Duration::from_millis(1200);
 
 /// 크로미움의 대상 목록에서 탭 표에 없고(`known`이 아니고) 방금 닫히지도 않은(`gone`이 아닌) 페이지.
 /// 미리 그리는 페이지(`prerender`)는 탭이 아니므로 고르지 않는다.
@@ -372,8 +375,12 @@ impl Inner {
                     st.bridge_owned.remove(sess);
                     // 끝난 전용 워커·떨어진 iframe이 연 실시간 연결: 닫힘 알림 없이 떨어질 수 있다(소속을 지우기 전에)
                     crate::transfers::forget_session(&mut st, sess);
-                    st.child_sessions.remove(sess);
-                    st.child_frames.remove(sess);
+                    let tab = st.child_sessions.remove(sess);
+                    // 이 iframe 문서의 no-store 표시와 늦게 붙은 도구 표시도 함께 지운다
+                    if let (Some(tab), Some(frame)) = (tab, st.child_frames.remove(sess)) {
+                        st.frame_no_store.remove(&(tab, frame));
+                    }
+                    st.child_hooks_late.remove(sess);
                     st.worker_sessions.remove(sess);
                 }
             }
@@ -454,13 +461,31 @@ impl Inner {
                     }
                 }
             }
+            // 사라진 프레임(iframe이 지워졌다)의 no-store 표시를 지운다. 다른 프로세스로 옮겨 가는 것(`swap`)은 새 세션이 이어받으니 지우지 않는다
+            "Page.frameDetached" if s(&ev.params, "/reason") == Some("remove") => {
+                if let (Some(sess), Some(frame)) = (ev.session.as_deref(), s(&ev.params, "/frameId")) {
+                    let mut st = self.st.lock().unwrap();
+                    if let Some(tab) = st.tab_of_session.get(sess).cloned() {
+                        st.frame_no_store.remove(&(tab, frame.to_string()));
+                    }
+                }
+            }
             "Page.frameNavigated" => {
                 let tab = ev.session.as_deref().and_then(|x| self.st.lock().unwrap().tab_of_session.get(x).cloned());
                 if let Some(t) = &tab {
                     self.mark_history(t);
                     // 이 프레임이 새 문서로 갔다: 앞 문서가 보낸 쓰기 요청은 지금 문서의 칸과 무관하다
-                    if let (Some(frame), Some(w)) = (s(&ev.params, "/frame/id"), self.st.lock().unwrap().writes.get_mut(t)) {
-                        w.forget_frame(frame);
+                    if let Some(frame) = s(&ev.params, "/frame/id") {
+                        let mut st = self.st.lock().unwrap();
+                        if let Some(w) = st.writes.get_mut(t) {
+                            w.forget_frame(frame);
+                        }
+                        // srcdoc·about:blank 같은 비-HTTP 문서로 이동한 하위 프레임은 Network.responseReceived가 오지 않으므로 옛 프레임의 no-store 표시를 지운다
+                        if ev.params.pointer("/frame/parentId").is_some()
+                            && s(&ev.params, "/frame/url").is_none_or(|u| !crate::util::is_http(u))
+                        {
+                            st.frame_no_store.remove(&(t.clone(), frame.to_string()));
+                        }
                     }
                 }
                 if let (Some(tab), None) = (tab, ev.params.pointer("/frame/parentId")) {
@@ -733,6 +758,7 @@ impl Inner {
         let State { child_sessions, child_frames, busy, .. } = &mut *st;
         child_frames.retain(|sess, _| child_sessions.contains_key(sess));
         busy.remove(id);
+        st.prune_child_marks();
         st.lease_gen.remove(id);
         st.flying.remove(id);
         st.no_session.remove(id);
@@ -919,7 +945,7 @@ impl Inner {
         let mut preparing = Box::pin(self.prepare(&id, &sess));
         // 도구가 확인되기 전에 출발한 탭은 그 사이의 입력(사용자가 건드리기 전의 값)을 놓쳤을 수 있다: 출발시키기 전에 표시하고,
         // 도구를 다 심으면 그 시점의 문서를 적어 둔다. 그 문서를 떠나는 이동(새 문서는 처음부터 도구가 돈다)에서 풀린다.
-        let ready = match tokio::time::timeout(Duration::from_millis(1200), &mut preparing).await {
+        let ready = match tokio::time::timeout(RESUME_BOUND, &mut preparing).await {
             Ok(r) => {
                 if waiting && r.is_err() {
                     self.st.lock().unwrap().hooks_late.insert(id.clone(), None);
@@ -962,6 +988,16 @@ impl Inner {
             st.hooks_late.remove(id);
         } else if let Some(slot) = st.hooks_late.get_mut(id) {
             *slot = Some(loader);
+        }
+    }
+
+    /// 늦게 심은 iframe 도구가 다 깔렸다: 도구가 붙을 때까지 사용자가 이 iframe 문서를 만진 적이 없으면(`js::FROM_START`) 도구가 붙기 전에 친 글이 있을 수 없으므로 표시를 푼다.
+    /// 만졌거나 도구가 이 문서에 없으면 표시를 남긴다: 그 iframe은 세션이 떨어질 때까지 보수적으로 확인한다(`freeze`의 `late`).
+    async fn note_child_hooks_installed(&self, child: &str) {
+        let Some(frame) = self.st.lock().unwrap().child_frames.get(child).cloned() else { return };
+        let from_start = crate::page::eval_top(&self.cdp, child, &frame, js::FROM_START).await.ok().and_then(|v| v.as_str().map(|x| x == "from-start")).unwrap_or(false);
+        if from_start {
+            self.st.lock().unwrap().child_hooks_late.remove(child);
         }
     }
 
@@ -1120,15 +1156,30 @@ impl Inner {
             (Some(tab), "iframe") => {
                 {
                     let mut st = self.st.lock().unwrap();
+                    st.prune_child_marks();
                     st.child_sessions.insert(child.clone(), tab);
                     if let Some(frame) = s(&ev.params, "/targetInfo/targetId") {
                         st.child_frames.insert(child.clone(), frame.to_string());
                     }
                 }
                 tokio::spawn(async move {
-                    let _ = me.setup_session(&child, false).await;
-                    // 도구를 심은 뒤에 출발시킨다
+                    // 도구를 심은 뒤에 출발시킨다. 다른 프로세스의 iframe(앱스토어 커넥트 안의 idmsa.apple.com 로그인 창 같은 것)은 멈춘 채로는 명령에 늦게 답하거나
+                    // 답하지 않을 수 있다: 심는 일이 `RESUME_BOUND`를 넘기면 먼저 출발시키고 심는 일은 이어서 마친다(`adopt`와 같다, 스크립트는 `runImmediately`로
+                    // 이미 열린 문서에도 돈다). 출발은 어느 길로든 한 번만 보낸다.
+                    let mut setup = Box::pin(me.setup_session(&child, false));
+                    let first = tokio::time::timeout(RESUME_BOUND, &mut setup).await;
+                    let stalled = first.is_err();
+                    // 도구를 확인하지 못한 채 출발하면(넘겼거나 실패했다) 그 사이 iframe이 받은 입력을 도구가 못 봤을 수 있다: 출발시키기 전에 표시한다(`State::child_hooks_late`)
+                    if stalled || matches!(first, Ok(Err(_))) {
+                        let mut st = me.st.lock().unwrap();
+                        if st.child_sessions.contains_key(&child) {
+                            st.child_hooks_late.insert(child.clone());
+                        }
+                    }
                     let _ = me.cdp.page(&child, "Runtime.runIfWaitingForDebugger", json!({})).await;
+                    if stalled && setup.await.is_ok() {
+                        me.note_child_hooks_installed(&child).await;
+                    }
                 });
             }
             // 탭(또는 그 iframe)의 전용 워커: 붙여 둔 채 네트워크 일을 본다. 워커가 새 소식을 묻거나 WebSocket 메시지를 받는 사이트(알림을 띄우는 웹메일·메신저)는

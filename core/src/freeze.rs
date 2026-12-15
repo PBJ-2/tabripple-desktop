@@ -349,12 +349,16 @@ impl Inner {
         // 같은 주소에서 한 AJAX 저장이 입력 중인 칸을 저장한 것으로 확인되면 가드가 그 칸을 풀어 준다(`js::GUARD`의 `saves`)
         let saves = self.tab_saves(id);
         let mut g: Guard = quick("guard", page::scan_session_with(&self.cdp, &session, scan.as_ref(), &opts, &saves)).await?;
-        let kids: Vec<String> =
-            self.st.lock().unwrap().child_sessions.iter().filter(|(_, t)| t.as_str() == id).map(|(c, _)| c.clone()).collect();
+        // 도구가 늦게 붙은 iframe(`State::child_hooks_late`)은 보수적으로 본다(`late`): 도구가 붙기 전에 사용자가 친 글을 알 수 없다
+        let kids: Vec<(String, bool)> = {
+            let st = self.st.lock().unwrap();
+            st.child_sessions.iter().filter(|(_, t)| t.as_str() == id).map(|(c, _)| (c.clone(), st.child_hooks_late.contains(c))).collect()
+        };
         // 사용자가 건드린 다른 프로세스 iframe(그 세션에 처리기가 있으면 그 iframe이 떠나기를 물을 수 있다)
         let mut touched_kids = Vec::new();
-        for k in kids {
-            match quick("guard", page::scan_session_with(&self.cdp, &k, scan.as_ref(), &opts, &saves)).await {
+        for (k, late) in kids {
+            let kid_opts = if late { js::guard_opts_late(&opts) } else { opts.clone() };
+            match quick("guard", page::scan_session_with(&self.cdp, &k, scan.as_ref(), &kid_opts, &saves)).await {
                 Ok(c) => {
                     g.dirty |= c.dirty;
                     g.media |= c.media;

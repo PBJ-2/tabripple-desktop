@@ -541,12 +541,33 @@ pub fn restore_state_script(url: &str, state_json: &str) -> String {
 }
 
 /// 필드의 지금 값을 문자열로: `GUARD`와 `TRACKER`가 같은 방식으로 비교하도록 한 곳에 둔다.
+/// 비밀번호 칸(`<input type="password">`)은 값 대신 서명(`pwSig`: 길이와 서로 다른 32비트 해시 두 개)을 쓴다: 처음 값·마지막 값·전송 때 값·저장된 값으로
+/// 격리 세계의 전역(`__trBase`·`__trLast`·`__trAct`·`__trSent`·`__trSaved`)에 남는 것이 비밀번호 그대로가 아니게 한다. 같은 값이면 같은 서명이라 비교는 그대로다.
+/// 빈 값은 빈 문자열, 공백만 있는 값은 같은 길이의 공백이다(`trim()`으로 비었는지 가리는 비교가 그대로 맞는다).
+/// "비밀번호 보기"가 칸의 `type`을 `text`로 바꿨다 되돌려도 같은 칸이다: 한 번이라도 `password`였던 칸은 창마다 하나인 `__trPw`에 기억해 두고(`TRACKER`가 문서를 불러올 때와 사용자가 누를 때
+/// 미리 훑어 적는다) `type`이 바뀐 동안에도 서명으로 다룬다. 기억하지 않으면 보이는 동안의 값이 서명 대신 그대로 적혀, 바꾸지 않은 칸이 바뀐 것으로 보이고 평문이 남는다.
 macro_rules! cur_js {
     () => {
-        r#"const cur = (el) => {
+        r#"const pwSig = (s) => {
+    s = String(s == null ? '' : s);
+    if (!s) return '';
+    if (s.trim() === '') return ' '.repeat(s.length);
+    let a = 0x811c9dc5, b = 5381;
+    for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); a = Math.imul(a ^ c, 0x01000193); b = Math.imul(b, 33) ^ c; }
+    const hex = (h) => (h >>> 0).toString(16).padStart(8, '0');
+    return 'pw:' + s.length + ':' + hex(a) + hex(b);
+  };
+  const pwFields = globalThis.__trPw || (globalThis.__trPw = new WeakSet());
+  const isPw = (el) => {
+    if (!el || el.tagName !== 'INPUT') return false;
+    if (el.type === 'password') { pwFields.add(el); return true; }
+    return pwFields.has(el);
+  };
+  const cur = (el) => {
     if (el.tagName === 'SELECT') return [...el.options].map((o) => o.selected).join();
     if (el.tagName === 'INPUT' && el.type === 'file') return [...(el.files || [])].map((f) => f.name + ':' + f.size).join();
     if (el.tagName === 'INPUT' && (el.type === 'checkbox' || el.type === 'radio')) return String(el.checked);
+    if (isPw(el)) return pwSig(el.value);
     return 'value' in el ? el.value : (el.textContent || '');
   };"#
     };
@@ -789,6 +810,15 @@ pub fn guard_opts_for(hold_ms: u64, autosave: bool, late: bool) -> String {
     o.to_string()
 }
 
+/// `guard_opts`·`guard_opts_for`가 만든 인자에 `late`를 더한다(도구가 늦게 붙은 다른 프로세스 iframe).
+pub fn guard_opts_late(opts: &str) -> String {
+    let mut o: serde_json::Value = serde_json::from_str(opts).unwrap_or_else(|_| serde_json::json!({}));
+    if let Some(m) = o.as_object_mut() {
+        m.insert("late".into(), true.into());
+    }
+    o.to_string()
+}
+
 /// 도구가 늦게 붙은 문서에서, 도구가 붙을 때까지 사용자가 이 문서를 만지지 않았는지 묻는다(격리 세계, `TRACKER`가 붙을 때 적어 둔 `__trFromStart`).
 /// 사용자 활성은 신뢰된 입력으로만 켜지고 문서를 떠날 때까지 남으므로, 만진 적이 없으면 도구가 붙기 전에 친 글이 있을 수 없다.
 /// (그래도 문서 시작부터 지켜본 것은 아니다: `snapOn`은 켜지지 않아 `GUARD`는 값의 차이를 가리지 않고 입력 중으로 본다.)
@@ -900,6 +930,11 @@ pub const TRACKER: &str = concat!(
   "#,
     cur_js!(),
     r#"
+  // 열린 shadow root 안까지 지금 있는 `type="password"` 칸을 기억한다(`isPw`)
+  const scanPw = (root) => {
+    for (const el of root.querySelectorAll('input[type="password"]')) if (el.type === 'password') pwFields.add(el);
+    for (const h of root.querySelectorAll('*')) if (h.shadowRoot) scanPw(h.shadowRoot);
+  };
   // 문서가 다 불러와졌을 때 이미 있던 필드(열린 shadow root 포함): 브라우저는 파서가 만든 필드만 복원하므로 `GUARD`가 복원 대상을 가르는 데 쓴다.
   // 문서마다 새로 적는다: 첫 탐색은 빈 초기 문서의 창을 이어 써서 같은 세계의 전역이 남아 있을 수 있다(실측: 새 탭의 첫 문서에서 `load` 처리기가 안 걸렸다).
   // 도구가 이미 다 불러온 문서에 늦게 붙었는데 그 전에 사용자가 문서를 만졌다면(`__trFromStart`가 거짓) 그 사이의 입력을 알 수 없으므로 `__trSnapOn`을 켜지 않는다(`GUARD`는 그때 가리지 않는다).
@@ -910,7 +945,10 @@ pub const TRACKER: &str = concat!(
     const take = (root) => {
       for (const el of root.querySelectorAll('input,textarea,select')) snap.add(el);
       for (const h of root.querySelectorAll('*')) if (h.shadowRoot) take(h.shadowRoot);
+      scanPw(root);
     };
+    // 이미 있는 비밀번호 칸을 지금 적어 둔다: 사용자가 쓰기도 전에 "비밀번호 보기"를 눌러 `type`이 바뀌어도 그 칸이 비밀번호 칸이었음을 안다
+    scanPw(document);
     // 이 도구가 붙을 때까지 사용자가 문서를 만진 적이 없다(사용자 활성은 신뢰된 입력으로만 켜지고 문서를 떠날 때까지 남는다)면 그 전에 친 글이 있을 수 없다.
     // 컨트롤러가 늦게 붙은 탭의 표시를 풀지 가릴 때 읽는다(`FROM_START`). `snapOn`은 그래도 켜지 않는다: 늦게 붙은 도구는 페이지의 리스너보다 뒤에 걸려
     // 페이지가 입력 이벤트를 먼저 막을 수 있으므로(`stealth_tamper`) 이벤트가 하나도 안 왔다는 것을 믿을 수 없다.
@@ -932,7 +970,8 @@ pub const TRACKER: &str = concat!(
   };
   // 값이 바뀌기 전에 오는 신뢰된 이벤트마다: 처음 보는 필드면 지금 값을 처음 값으로 적어 둔다
   // 사용자가 필드를 마지막으로 건드린 시각(`__trEditAt`): 이보다 먼저 나간 요청은 지금 입력 중인 값의 저장일 수 없다(`GUARD`의 `saves`)
-  const seen = (e) => { if (!e.isTrusted) return; const o = fieldOf(e); if (o) { globalThis.__trEditAt = Date.now(); if (!base.has(o)) base.set(o, cur(o)); } };
+  // 누르기 전에도 훑는다: 나중에 생긴 비밀번호 칸의 "보기" 단추를 누르면 그 클릭이 `type`을 바꾸기 전에 칸을 적어 둔다
+  const seen = (e) => { if (!e.isTrusted) return; if (e.type === 'pointerdown' || e.type === 'mousedown' || e.type === 'keydown') scanPw(document); const o = fieldOf(e); if (o) { globalThis.__trEditAt = Date.now(); if (!base.has(o)) base.set(o, cur(o)); } };
   for (const t of ['beforeinput', 'keydown', 'paste', 'cut', 'drop', 'compositionstart', 'pointerdown', 'mousedown']) addEventListener(t, seen, true);
   // 바뀌기 전 이벤트를 못 받은 채 값이 바뀐 경우의 대비: 기본값을 처음 값으로 쓴다
   const initial = (el) => {
@@ -940,6 +979,8 @@ pub const TRACKER: &str = concat!(
     if (el.tagName === 'INPUT' && el.type === 'checkbox') return String(!el.checked);
     if (el.tagName === 'INPUT' && el.type === 'radio') return String(el.defaultChecked);
     if (el.tagName === 'INPUT' && el.type === 'file') return '';
+    // 비밀번호 칸은 `cur`와 같은 서명으로(값 그대로 남기지 않는다)
+    if (isPw(el)) return pwSig(el.defaultValue);
     return 'value' in el ? el.defaultValue : '';
   };
   // 닫힌 shadow root 안에서 일어난 입력은 경로에 호스트만 보여 어느 필드인지 모른다: 문서가 이동할 때까지 "입력 있음"으로 둔다
@@ -1764,7 +1805,7 @@ pub const HYBRID_CAPTURE: &str = concat!(
       } else if (tag === 'INPUT') {
         const ty = (e.type || 'text').toLowerCase();
         if (ty === 'checkbox' || ty === 'radio') { if (e.checked) setAttr(e, 'checked', ''); else delAttr(e, 'checked'); }
-        else if (!SECRET_INPUT.has(ty) && ty !== 'submit' && ty !== 'button' && ty !== 'reset' && ty !== 'image' && e.value !== (e.getAttribute('value') || '')) { grow(e.value.length + 8); setAttr(e, 'value', e.value); }
+        else if (!SECRET_INPUT.has(ty) && !(globalThis.__trPw && globalThis.__trPw.has(e)) && ty !== 'submit' && ty !== 'button' && ty !== 'reset' && ty !== 'image' && e.value !== (e.getAttribute('value') || '')) { grow(e.value.length + 8); setAttr(e, 'value', e.value); }
       } else if (tag === 'OPTION') {
         if (e.selected) setAttr(e, 'selected', ''); else delAttr(e, 'selected');
       } else if (e.localName === 'style') {
@@ -2200,4 +2241,138 @@ mod budget_tests {
         let a = guard_expr("{\"holdMs\":5}", &saves, "A");
         assert!(a.contains("\"saves\":[{\"at\":1,\"frame\":\"A\"}]") && !a.contains("\"B\""), "{a}");
     }
+
+    /// 비밀번호 칸의 값은 `GUARD`·`TRACKER`가 기억하는 어디에도(`__trBase`·`__trLast`·`__trAct`·`__trSent`·`__trSaved`) 그대로 남지 않는다: 서명(`pwSig`)만 남는다.
+    #[test]
+    fn password_values_are_kept_only_as_signatures() {
+        for script in [GUARD, TRACKER] {
+            assert!(script.contains("if (isPw(el)) return pwSig(el.value);"), "cur() reads a password field verbatim");
+            assert!(script.contains("const pwSig = (s) =>"));
+        }
+        assert!(TRACKER.contains("if (isPw(el)) return pwSig(el.defaultValue);"), "initial() reads a password field's default verbatim");
+        // `cur`의 비밀번호 분기는 일반 값 분기보다 앞에 있어야 한다
+        let c = TRACKER.find("const cur = (el) =>").unwrap();
+        assert!(TRACKER[c..].find("isPw(el)").unwrap() < TRACKER[c..].find("'value' in el").unwrap());
+    }
+
+    /// 실제로 돌려 본다(노드가 있을 때): 사용자가 비밀번호 칸에 친 글·칸의 기본값이 도구의 전역 어디에도 그대로 남지 않고, 입력 중 판정은 그대로다
+    /// (고치면 입력 중, 처음 값으로 되돌리거나 다시 비우면 아니다, 저장 근거가 맞으면 저장된 것으로 적힌다).
+    #[test]
+    fn password_fields_are_tracked_without_their_plaintext() {
+        let node = ["node", "/usr/local/bin/node", "/opt/homebrew/bin/node"]
+            .into_iter()
+            .find(|n| std::process::Command::new(n).arg("--version").output().is_ok_and(|o| o.status.success()));
+        let Some(node) = node else {
+            eprintln!("node not found: skipping the run of the tracker script");
+            return;
+        };
+        let harness = format!("{PW_HARNESS_PRE}\n{TRACKER};\nconst GUARD = {GUARD};\n{PW_HARNESS_POST}");
+        let path = std::env::temp_dir().join(format!("trcore-pw-{}-{}.js", std::process::id(), crate::util::new_id()));
+        std::fs::write(&path, harness).unwrap();
+        let out = std::process::Command::new(node).arg(&path).output().unwrap();
+        let _ = std::fs::remove_file(&path);
+        assert!(out.status.success(), "{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "ok");
+    }
+
+    const PW_HARNESS_PRE: &str = r#"
+const handlers = {};
+globalThis.addEventListener = (t, f) => { (handlers[t] = handlers[t] || []).push(f); };
+globalThis.removeEventListener = () => {};
+const field = (type, value, defaultValue) => ({ tagName: 'INPUT', type, value, defaultValue, nodeType: 1, parentElement: null, isConnected: true, readOnly: false, disabled: false,
+  autocomplete: '', form: null, labels: [], isContentEditable: false, getClientRects: () => [1], closest: () => null });
+const pw = field('password', '', 'preset-secret'), pw2 = field('password', '', ''), text = field('text', '', '');
+// "비밀번호 보기" 시험용: 미리 채워진 칸(`pw3`)과, 사용자가 건드리기 전에 이미 보이게 바뀌는 칸(`pw4`)
+const pw3 = field('password', 'toggle-secret', 'toggle-secret'), pw4 = field('password', 'pre-shown-secret', 'pre-shown-secret');
+const fields = [pw, pw2, text, pw3, pw4];
+globalThis.document = { readyState: 'complete', designMode: 'off', visibilityState: 'visible', body: null, querySelector: () => null,
+  querySelectorAll: (s) => s.includes('input') ? fields : [], addEventListener() {}, removeEventListener() {} };
+Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { hasBeenActive: true } }, configurable: true });
+globalThis.window = globalThis; globalThis.top = globalThis;
+globalThis.location = { href: 'https://a.test/login', origin: 'https://a.test' };
+const fire = (type, target) => (handlers[type] || []).forEach((f) => f({ isTrusted: true, type, key: 'a', composedPath: () => [target] }));
+"#;
+
+    const PW_HARNESS_POST: &str = r#"
+const fail = (m) => { console.log('FAIL ' + m); process.exit(1); };
+const secrets = ['hunter2', 'preset-secret', 's3cret!', 'toggle-secret', 'edited-secret', 'pre-shown-secret', 'late-secret'];
+const leaks = (v) => typeof v === 'string' && secrets.some((s) => v.includes(s));
+const stored = () => {
+  const out = [];
+  for (const [k, v] of globalThis.__trBase) if (fields.includes(k)) out.push(v);
+  for (const [k, v] of globalThis.__trSent) out.push(v.v);
+  for (const f of fields) for (const m of [globalThis.__trLast, globalThis.__trAct, globalThis.__trSaved]) if (m && m.has(f)) out.push(m.get(f));
+  return out;
+};
+// 1) 앞선 키 없이 값이 바뀌었다: 처음 값은 기본값의 서명이다
+pw.value = 'hunter2';
+fire('input', pw);
+const b = globalThis.__trBase.get(pw);
+if (!/^pw:13:[0-9a-f]{16}$/.test(b)) fail('base of a changed password field is not a signature: ' + b);
+if (!/^pw:7:[0-9a-f]{16}$/.test(globalThis.__trLast.get(pw))) fail('last value is not a signature');
+// 2) 빈 칸을 누르고 친다(누를 때 `__trAct`가 적힌다), 그리고 폼을 보낸다
+fire('keydown', pw2);
+if (globalThis.__trBase.get(pw2) !== '') fail('an empty password field must sign as empty');
+pw2.value = 's3cret!';
+fire('input', pw2);
+fire('submit', { elements: fields });
+if (stored().some(leaks)) fail('a password was stored verbatim');
+// 3) 입력 중 판정은 그대로다
+if (GUARD({}).dirty !== true) fail('edited password fields are not dirty');
+pw.value = 'preset-secret'; pw2.value = '';
+if (GUARD({}).dirty !== false) fail('password fields restored to their first values are dirty');
+pw2.value = '   ';
+if (GUARD({}).dirty !== true) fail('a whitespace-only change is not dirty');
+pw2.value = 's3cret!';
+// 4) 저장 근거가 맞으면 저장된 것으로 적되 서명으로 적는다
+const saves = [{ frame: 'F', at: Date.now() + 1000, origin: 'https://a.test', ct: 'application/json', body: JSON.stringify({ a: 's3cret!' }) }];
+if (GUARD({ saves }).dirty !== false) fail('a matching save did not clear the mark');
+if (!/^pw:7:/.test(globalThis.__trSaved.get(pw2))) fail('the saved value is not a signature');
+if (stored().some(leaks)) fail('a password was stored verbatim after a save');
+pw2.value = 's3cret!x';
+if (GUARD({}).dirty !== true) fail('editing after a save is not dirty');
+// 서로 다른 값은 서로 다른 서명이다
+pw2.value = 's3cret!y';
+fire('input', pw2);
+if (globalThis.__trLast.get(pw2) === globalThis.__trLast.get(pw)) fail('signatures collide');
+// 5) "비밀번호 보기": 칸의 type이 password → text → password로 바뀌어도 같은 비밀번호 칸이다
+pw.value = 'preset-secret'; pw2.value = '';
+if (GUARD({}).dirty !== false) fail('baseline is dirty before the show-password cases');
+fire('keydown', pw3);
+if (!/^pw:13:/.test(globalThis.__trBase.get(pw3))) fail('the pre-filled password field was not signed: ' + globalThis.__trBase.get(pw3));
+pw3.type = 'text';
+if (GUARD({}).dirty !== false) fail('revealing an unchanged password made it look edited');
+// 보이는 동안 고치고 보낸다: 평문은 어디에도 남지 않는다
+pw3.value = 'edited-secret';
+fire('input', pw3);
+fire('submit', { elements: [pw3] });
+if (GUARD({}).dirty !== true) fail('editing a revealed password is not dirty');
+if (!/^pw:13:/.test(globalThis.__trLast.get(pw3)) || !/^pw:13:/.test(globalThis.__trSent.get(pw3).v)) fail('a revealed password was not stored as a signature');
+if (stored().some(leaks)) fail('a revealed password was stored verbatim');
+// 다시 가리고 처음 값으로 되돌리면 맞게 가려낸다
+pw3.type = 'password';
+if (GUARD({}).dirty !== true) fail('the edit was forgotten after hiding the password again');
+pw3.value = 'toggle-secret';
+if (GUARD({}).dirty !== false) fail('restoring a hidden password to its first value is dirty');
+if (stored().some(leaks)) fail('a password was stored verbatim after toggling back');
+// 사용자가 건드리기 전에 이미 보이게 바뀐 칸도 비밀번호 칸으로 기억돼 있다(문서를 불러올 때 적어 둔다)
+pw4.type = 'text';
+fire('keydown', pw4);
+if (!/^pw:16:/.test(globalThis.__trBase.get(pw4))) fail('a field revealed before the first touch was not signed: ' + globalThis.__trBase.get(pw4));
+if (GUARD({}).dirty !== false) fail('a field revealed before the first touch looks edited');
+pw4.value = 'edited-secret';
+fire('input', pw4);
+if (GUARD({}).dirty !== true) fail('editing a pre-revealed password is not dirty');
+if (stored().some(leaks)) fail('a pre-revealed password was stored verbatim');
+pw4.value = 'pre-shown-secret';
+// 나중에 생긴 비밀번호 칸은 사용자가 누를 때 적어 둔다(누른 단추가 type을 바꾸기 전에)
+const pw5 = field('password', 'late-secret', 'late-secret');
+fields.push(pw5);
+fire('pointerdown', { tagName: 'BUTTON', nodeType: 1, parentElement: null, closest: () => null, isContentEditable: false });
+pw5.type = 'text';
+fire('keydown', pw5);
+if (!/^pw:11:/.test(globalThis.__trBase.get(pw5))) fail('a late password field revealed after a click was not signed: ' + globalThis.__trBase.get(pw5));
+if (stored().some(leaks)) fail('a late password field was stored verbatim');
+console.log('ok');
+"#;
 }

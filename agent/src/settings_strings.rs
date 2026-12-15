@@ -192,6 +192,56 @@ pub fn ai_item_name(key: &str) -> &str {
     }
 }
 
+// ---- 엄격한 AI 보안(AI 제어 칸의 한 줄) ----
+pub const AI_STRICT_TITLE: &str = "엄격한 AI 보안 모드";
+pub const AI_STRICT_DESC: &str = "AI 작업공간 프로필 격리, 민감 사이트·입력값 숨김, 사용자 탭 조작 차단, 데이터 반출 잠금(15분)을 한 번에 켭니다.";
+pub const AI_STRICT_BUTTON: &str = "엄격한 보안 적용";
+pub const AI_STRICT_ON: &str = "엄격한 AI 보안 설정이 적용되어 있습니다.";
+pub const AI_STRICT_SAVED: &str = "엄격한 AI 보안 설정을 적용했습니다.";
+
+// ---- 보안 및 프라이버시(상태만 보여 주는 칸) ----
+pub const SECURITY_TITLE: &str = "보안 및 프라이버시";
+pub const SECURITY_DESC: &str = "이 브라우저의 암호화, 외부 통신, 세이프 브라우징, AI 제어 상태를 한눈에 확인할 수 있습니다.";
+pub const SECURITY_VERSION_TITLE: &str = "앱 및 엔진 버전";
+pub fn security_version(app: &str, engine: &str) -> String {
+    format!("TabRipple Desktop v{app} · {engine}")
+}
+pub const SECURITY_VERSION_ALPHA: &str = "공개 실험판에는 자동 업데이트가 없습니다. 보안 패치를 위해 새 릴리스를 주기적으로 확인해 주세요.";
+pub const SECURITY_VAULT_TITLE: &str = "로컬 데이터 암호화";
+pub const SECURITY_VAULT_ON: &str = "사용 중 (XChaCha20-Poly1305 · macOS 키체인)";
+pub const SECURITY_VAULT_DOWN: &str = "잠김 — 키체인에 접근할 수 없어 메모리 전용으로 동작 중";
+pub const SECURITY_VAULT_SCOPE: &str = "동결 사본, 세션, 보관함, 라이브 앱 목록, AI 기록을 암호화합니다. 크로미움 프로필(쿠키·방문 기록)은 별도 저장됩니다.";
+pub const SECURITY_NET_TITLE: &str = "외부 통신 및 텔레메트리";
+pub const SECURITY_NET_NO_SYNC: &str = "제작자 서버 전송 없음 · 사용 통계 및 크래시 보고 꺼짐 · 기기 동기화 비활성화(컴파일 제외)";
+pub const SECURITY_NET_SYNC: &str = "사용 통계 및 크래시 보고 꺼짐 · 크로미움 핑·광고 API 차단됨 · 기기 동기화는 사용자가 켤 때만 연결";
+pub const SECURITY_NET_SCOPE: &str = "방문한 웹사이트와 크로미움 기본 기능(웹 스토어 확장, 보안 인증서 목록, 번역·검색)만 외부와 통신합니다.";
+pub const SECURITY_NET_SCOPE_SYNC: &str = "그 밖에는 방문한 웹사이트와 크로미움 기본 기능(웹 스토어 확장, 보안 인증서 목록, 번역·검색)만 외부와 통신합니다.";
+pub const SECURITY_SB_TITLE: &str = "세이프 브라우징 (피싱·악성 사이트 차단)";
+pub const SECURITY_SB_ON: &str = "사용 중 (구글 세이프 브라우징 · 기본 프로필 기준)";
+pub const SECURITY_SB_USER_OFF: &str = "꺼짐 (기본 프로필의 크롬 보안 설정에서 비활성화됨)";
+pub const SECURITY_SB_CHECKING: &str = "확인 중 (구글 세이프 브라우징 키 있음)";
+pub const SECURITY_SB_NO_KEY: &str = "꺼짐 — 공개 실험판에는 구글 세이프 브라우징 키가 포함되지 않습니다.";
+pub const SECURITY_SB_ADVICE: &str = "금융·결제 등 민감한 계정은 주 브라우저를 이용하시고, 필요하면 Quad9 등 보안 DNS 사용을 권장합니다.";
+pub const SECURITY_AI_TITLE: &str = "AI 제어 보안";
+pub const SECURITY_AI_SOCKET: &str = "로컬 Unix 소켓(권한 0600, 네트워크 포트 없음) · 승인된 프로그램만 연결";
+pub fn security_ai_summary(workspaces: &str, sensitive: &str, user_tabs: &str, egress: &str) -> String {
+    format!("현재 설정: 작업공간 {workspaces}, 민감 사이트 {sensitive}, 사용자 탭 조작 {user_tabs}, 데이터 반출 잠금 {egress}")
+}
+pub const SECURITY_AI_ISOLATED: &str = "격리됨";
+pub const SECURITY_AI_SHARED: &str = "기본 프로필 공유";
+pub const SECURITY_AI_HIDDEN: &str = "숨김";
+pub const SECURITY_AI_SHOWN: &str = "표시";
+pub const SECURITY_AI_BLOCKED: &str = "차단";
+pub const SECURITY_AI_ALLOWED: &str = "허용";
+pub fn security_ai_egress(minutes: u64) -> String {
+    format!("{minutes}분")
+}
+pub const SECURITY_AI_EGRESS_OFF: &str = "꺼짐";
+
+// ---- 크롬 보안 화면(chrome://settings/security)의 세이프 브라우징 안내 줄 ----
+pub const CHROME_SB_OFF_TITLE: &str = "이 빌드에서는 세이프 브라우징이 꺼져 있습니다";
+pub const CHROME_SB_OFF_DESC: &str = "공개 실험판에는 구글 세이프 브라우징 키가 포함되어 있지 않아 보호 수준을 켜더라도 피싱·악성 사이트 차단이 동작하지 않습니다. 탭리플 보안 상태를 확인해 주세요.";
+
 // ---- 허용한 프로그램 ----
 pub const PAIR_TITLE: &str = "허용한 프로그램";
 pub const PAIR_DESC: &str = "AI 제어를 허용한 프로그램이에요. 허용을 취소하면 해당 프로그램은 다음 요청부터 연결할 수 없어요.";
