@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>react-input</title>
+<body style="margin:0"><p>controlled inputs</p>
+<!-- 리액트 같은 제어 컴포넌트: 값이 바뀔 때마다 기본값(value 속성)도 값에 맞춰 버린다 -->
+<input id="c" style="width:300px;height:30px;display:block">
+<!-- 미리 채워진 칸: 사용자가 지우면 빈 값이 되고, 제어 컴포넌트라 기본값도 따라 빈 값이 된다 -->
+<input id="pre" value="prefilled" style="width:300px;height:30px;display:block">
+<script>
+  for (const el of document.querySelectorAll('input')) el.addEventListener('input', () => { el.defaultValue = el.value; });
+</script>

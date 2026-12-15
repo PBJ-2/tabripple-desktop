@@ -1,0 +1,3 @@
+@import "import-base.css" print;
+@import url("import-base.css") screen;
+.box { padding: 8px; }

@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- 크로미움 156 chrome/app/app-entitlements.plist(브랜드 없는 판)와 같은 장치 권한: 강화 런타임에서는 이것이 있어야 사이트가 권한을 받아 카메라·마이크 등을 쓸 수 있다 -->
+	<key>com.apple.security.device.audio-input</key>
+	<true/>
+	<key>com.apple.security.device.bluetooth</key>
+	<true/>
+	<key>com.apple.security.device.camera</key>
+	<true/>
+	<key>com.apple.security.device.print</key>
+	<true/>
+	<key>com.apple.security.device.usb</key>
+	<true/>
+	<key>com.apple.security.personal-information.location</key>
+	<true/>
+	<key>com.apple.security.personal-information.photos-library</key>
+	<true/>
+	<!-- ad-hoc 서명에는 팀 ID가 없어, 강화 런타임의 라이브러리 검증이 같은 번들의 CEF 프레임워크(ad-hoc)도 거부한다. 개발자 ID로 서명하면 뺄 수 있다 -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

@@ -1,0 +1,16 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>link referrer</title>
+<body style="margin:0;font:20px/1.4 sans-serif">
+<!-- 복사본 위의 링크 눌림이 크롬의 진짜 페이지 위 눌림과 같은 머리(Referer·Sec-Fetch-Site·Sec-Fetch-User)와 연 쪽(window.opener)으로 사이트에 닿는지 보는 페이지 -->
+<!-- `slow/link-ref.html?ms=N`이면 아래 링크들은 N ms 늦게 온다(되살린 페이지에 링크가 나타나기를 기다리는 동안 덮개 위를 또 누른다) -->
+<!--split-->
+<p style="margin:20px"><a href="/ref-target?c=plain">plain link</a></p>
+<p style="margin:20px"><a href="/ref-target?c=blank" target="_blank">new tab link</a></p>
+<p style="margin:20px"><a href="/ref-target?c=cmd">cmd-click link</a></p>
+<p style="margin:20px"><a href="/ref-target?c=mid">middle-click link</a></p>
+<p style="margin:20px"><a href="/ref-target?c=nr" rel="noreferrer">noreferrer link</a></p>
+<p style="margin:20px"><a href="/ref-target?c=op" target="_blank" rel="opener">opener link</a></p>
+<p style="margin:20px"><a href="http://localhost:__PORT__/ref-target?c=cross">cross-site link</a></p>
+<div style="height:1500px"></div>
+</body>

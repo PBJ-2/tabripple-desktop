@@ -1,0 +1,656 @@
+TabRipple: show a frozen tab's original URL instead of its internal
+tabripple://frozen[-z<digits>]/<id>?u=<original> saved-copy URL.
+
+Mirrors Reader Mode (chrome-distiller://...?url=<original>): the omnibox
+text, copy from the omnibox, bookmarks, location-icon drag and the page info
+bubble use the original http(s) URL. DISPLAY ONLY: no virtual URL; the
+navigation entry, origin and security state keep the real tabripple:// URL.
+Bookmarks and drags pair that URL with the tab title minus TabRipple's
+frozen mark (U+23F8 and a space, desktop/core/src/frozen_mark.rs); the page info
+bubble shows the original address (formatted, elided) below its title.
+tabripple:// URLs are kept out of history. Helper:
+components/dom_distiller/core/tabripple_frozen_url.{h,cc}. Applied by
+desktop/scripts/build-cef.sh (git apply -p1 in chromium/src).
+
+diff --git a/components/dom_distiller/core/BUILD.gn b/components/dom_distiller/core/BUILD.gn
+--- a/components/dom_distiller/core/BUILD.gn
++++ b/components/dom_distiller/core/BUILD.gn
+@@ -76,6 +76,8 @@
+     "page_features.cc",
+     "page_features.h",
+     "readability_options.h",
++    "tabripple_frozen_url.cc",
++    "tabripple_frozen_url.h",
+     "task_tracker.cc",
+     "task_tracker.h",
+     "url_constants.h",
+@@ -167,6 +169,7 @@
+     "dom_distiller_service_unittest.cc",
+     "extraction_utils_unittest.cc",
+     "page_features_unittest.cc",
++    "tabripple_frozen_url_unittest.cc",
+     "task_tracker_unittest.cc",
+     "url_utils_unittest.cc",
+     "viewer_unittest.cc",
+diff --git a/components/omnibox/browser/location_bar_model_impl.cc b/components/omnibox/browser/location_bar_model_impl.cc
+--- a/components/omnibox/browser/location_bar_model_impl.cc
++++ b/components/omnibox/browser/location_bar_model_impl.cc
+@@ -14,6 +14,7 @@
+ #include "base/time/time.h"
+ #include "build/build_config.h"
+ #include "components/contextual_tasks/public/features.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/dom_distiller/core/url_constants.h"
+ #include "components/dom_distiller/core/url_utils.h"
+ #include "components/omnibox/browser/buildflags.h"
+@@ -143,6 +144,15 @@
+   // as-is because it cannot be transformed into an article URL.
+   if (dom_distiller::url_utils::IsDistilledPage(url))
+     url = dom_distiller::url_utils::GetOriginalUrlFromDistillerUrl(url);
++
++  // TabRipple: a frozen tab is a saved copy at an internal
++  // tabripple://frozen/<id>?u=<original> URL. Show the original page URL, the
++  // same way as Reader Mode above (display only; security state still uses
++  // the real URL). Malformed or foreign tabripple:// URLs are shown as-is.
++  if (const GURL original = tabripple::GetFrozenPageOriginalUrl(url);
++      original.is_valid()) {
++    url = original;
++  }
+ 
+   // Note that we can't unescape spaces here, because if the user copies this
+   // and pastes it into another program, that program may think the URL ends at
+diff --git a/components/omnibox/browser/location_bar_model_impl_unittest.cc b/components/omnibox/browser/location_bar_model_impl_unittest.cc
+--- a/components/omnibox/browser/location_bar_model_impl_unittest.cc
++++ b/components/omnibox/browser/location_bar_model_impl_unittest.cc
+@@ -4,11 +4,13 @@
+ 
+ #include "components/omnibox/browser/location_bar_model_impl.h"
+ 
++#include "base/strings/string_util.h"
+ #include "base/strings/utf_string_conversions.h"
+ #include "base/test/scoped_feature_list.h"
+ #include "base/test/task_environment.h"
+ #include "build/build_config.h"
+ #include "components/contextual_tasks/public/features.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/dom_distiller/core/url_constants.h"
+ #include "components/dom_distiller/core/url_utils.h"
+ #include "components/omnibox/browser/location_bar_model_delegate.h"
+@@ -24,6 +26,7 @@
+ #include "ui/gfx/image/image_skia.h"
+ #include "ui/gfx/paint_vector_icon.h"
+ #include "url/gurl.h"
++#include "url/url_util.h"
+ #if !BUILDFLAG(IS_ANDROID) && !BUILDFLAG(IS_IOS)
+ #include "components/omnibox/browser/vector_icons.h"  // nogncheck
+ #include "components/vector_icons/vector_icons.h"     // nogncheck
+@@ -189,6 +192,43 @@
+ #endif
+   EXPECT_EQ(u"chrome-distiller://abc/?url=invalid/TestSuffix",
+             model()->GetFormattedFullURL());
++}
++
++// TabRipple: frozen tabs (tabripple://frozen[-z<digits>]/<id>?u=<original>)
++// display the original page URL; anything malformed is shown as-is.
++TEST_F(LocationBarModelImplTest, FormatsTabRippleFrozenUrls) {
++  url::ScopedSchemeRegistryForTests scoped_registry;
++  url::AddStandardScheme(tabripple::kTabRippleScheme, url::SCHEME_WITH_HOST);
++
++  delegate()->SetURL(GURL("https://www.example.com/article.html?a=1"));
++  const std::u16string original_display = model()->GetURLForDisplay();
++  const std::u16string original_full = model()->GetFormattedFullURL();
++
++  delegate()->SetURL(GURL(
++      "tabripple://frozen/abc?u=https%3A%2F%2Fwww.example.com%2Farticle.html"
++      "%3Fa%3D1"));
++  EXPECT_EQ(original_display, model()->GetURLForDisplay());
++  EXPECT_EQ(original_full, model()->GetFormattedFullURL());
++
++  delegate()->SetURL(GURL(
++      "tabripple://frozen-z110/abc?u=https%3A%2F%2Fwww.example.com%2F"
++      "article.html%3Fa%3D1&lz=1&t=Title"));
++  EXPECT_EQ(original_display, model()->GetURLForDisplay());
++  EXPECT_EQ(original_full, model()->GetFormattedFullURL());
++
++  // Negative cases: not http(s), other host, missing parameter.
++  for (const char* raw : {
++           "tabripple://frozen/abc?u=javascript%3Aalert(1)",
++           "tabripple://archive/abc?u=https%3A%2F%2Fwww.example.com%2F",
++           "tabripple://frozen.evil.com/abc?u=https%3A%2F%2Fwww.example.com%2F",
++           "tabripple://frozen/abc",
++       }) {
++    delegate()->SetURL(GURL(raw));
++    EXPECT_TRUE(base::StartsWith(model()->GetFormattedFullURL(),
++                                 u"tabripple://"))
++        << raw;
++    EXPECT_NE(original_full, model()->GetFormattedFullURL()) << raw;
++  }
+ }
+ 
+ // TODO(crbug.com/40651107): Fix flakes on linux_chromium_asan_rel_ng and
+diff --git a/components/omnibox/browser/omnibox_text_util.cc b/components/omnibox/browser/omnibox_text_util.cc
+--- a/components/omnibox/browser/omnibox_text_util.cc
++++ b/components/omnibox/browser/omnibox_text_util.cc
+@@ -9,6 +9,7 @@
+ #include "base/strings/utf_string_conversions.h"
+ #include "build/build_config.h"
+ #include "components/contextual_tasks/public/features.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/dom_distiller/core/url_constants.h"
+ #include "components/dom_distiller/core/url_utils.h"
+ #include "components/omnibox/browser/autocomplete_classifier.h"
+@@ -172,6 +173,13 @@
+     if (dom_distiller::url_utils::IsDistilledPage(*url_from_text)) {
+       *url_from_text = dom_distiller::url_utils::GetOriginalUrlFromDistillerUrl(
+           *url_from_text);
++    }
++    // TabRipple: copy the original page URL of a frozen tab, which is what
++    // the omnibox displays, instead of its internal tabripple:// URL.
++    if (const GURL original =
++            tabripple::GetFrozenPageOriginalUrl(*url_from_text);
++        original.is_valid()) {
++      *url_from_text = original;
+     }
+     // Don't let users copy Contextual Task URLs. We should let them copy the
+     // inner frame URL instead.
+diff --git a/chrome/browser/history/history_utils.cc b/chrome/browser/history/history_utils.cc
+--- a/chrome/browser/history/history_utils.cc
++++ b/chrome/browser/history/history_utils.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "build/build_config.h"
+ #include "chrome/common/url_constants.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/dom_distiller/core/url_constants.h"
+ #include "url/gurl.h"
+ 
+@@ -32,6 +33,12 @@
+       url.SchemeIs(dom_distiller::kDomDistillerScheme))
+     return false;
+ 
++  // TabRipple: internal pages (frozen-tab saved copies, archive, settings)
++  // must not be recorded. The original page was recorded when it was visited.
++  if (url.SchemeIs(tabripple::kTabRippleScheme)) {
++    return false;
++  }
++
+ #if !BUILDFLAG(IS_ANDROID)
+   // Isolated Web Apps are isolated applications and must not be registered in
+   // browsing history.
+diff --git a/chrome/browser/ui/bookmarks/bookmark_utils.cc b/chrome/browser/ui/bookmarks/bookmark_utils.cc
+--- a/chrome/browser/ui/bookmarks/bookmark_utils.cc
++++ b/chrome/browser/ui/bookmarks/bookmark_utils.cc
+@@ -28,6 +28,7 @@
+ #include "components/bookmarks/common/bookmark_bar_visibility_state.h"
+ #include "components/bookmarks/common/bookmark_pref_names.h"
+ #include "components/bookmarks/managed/managed_bookmark_service.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/dom_distiller/core/url_constants.h"
+ #include "components/dom_distiller/core/url_utils.h"
+ #include "components/prefs/pref_service.h"
+@@ -165,6 +166,14 @@
+           web_contents->GetVisibleURL())) {
+     return dom_distiller::url_utils::GetOriginalUrlFromDistillerUrl(
+         web_contents->GetVisibleURL());
++  }
++  // TabRipple: bookmark a frozen tab's original page, not its internal
++  // tabripple://frozen/ saved-copy URL. GetURLAndTitleToBookmark() removes the
++  // frozen mark from the copy's title.
++  if (const GURL original =
++          tabripple::GetFrozenPageOriginalUrl(web_contents->GetVisibleURL());
++      original.is_valid()) {
++    return original;
+   }
+   return web_contents->GetVisibleURL();
+ }
+@@ -185,7 +194,10 @@
+         base::UTF8ToUTF16(dom_distiller::url_utils::GetTitleFromDistillerUrl(
+             web_contents->GetVisibleURL()));
+   } else {
+-    *title = web_contents->GetTitle();
++    // TabRipple: a frozen tab's title starts with the frozen mark; bookmark
++    // the original page's title with the original page's URL.
++    *title = tabripple::StripFrozenPageTitleMark(web_contents->GetVisibleURL(),
++                                                 web_contents->GetTitle());
+   }
+ 
+   // Use "New tab" as title if the current page is NTP even in incognito mode.
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -99,6 +99,7 @@
+ #include "components/content_settings/core/browser/host_content_settings_map.h"
+ #include "components/content_settings/core/common/features.h"
+ #include "components/contextual_search/input_state_model.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/favicon/content/content_favicon_driver.h"
+ #include "components/lens/lens_features.h"
+ #include "components/omnibox/browser/location_bar_model.h"
+@@ -1785,9 +1786,20 @@
+   favicon::FaviconDriver* favicon_driver =
+       favicon::ContentFaviconDriver::FromWebContents(web_contents);
+   gfx::ImageSkia favicon = favicon_driver->GetFavicon().AsImageSkia();
+-  button_drag_utils::SetURLAndDragImage(web_contents->GetVisibleURL(),
+-                                        web_contents->GetTitle(), favicon,
+-                                        nullptr, data);
++  // TabRipple: drag a frozen tab's original page URL (what the omnibox
++  // displays), not its internal tabripple://frozen/ saved-copy URL, with the
++  // original page's title (without the frozen mark).
++  const GURL visible_url = web_contents->GetVisibleURL();
++  GURL drag_url = visible_url;
++  if (const GURL original = tabripple::GetFrozenPageOriginalUrl(visible_url);
++      original.is_valid()) {
++    drag_url = original;
++  }
++  button_drag_utils::SetURLAndDragImage(
++      drag_url,
++      tabripple::StripFrozenPageTitleMark(visible_url,
++                                          web_contents->GetTitle()),
++      favicon, nullptr, data);
+ }
+ 
+ int LocationBarView::GetDragOperationsForView(views::View* sender,
+diff --git a/chrome/browser/ui/views/page_info/page_info_bubble_view.cc b/chrome/browser/ui/views/page_info/page_info_bubble_view.cc
+--- a/chrome/browser/ui/views/page_info/page_info_bubble_view.cc
++++ b/chrome/browser/ui/views/page_info/page_info_bubble_view.cc
+@@ -4,8 +4,12 @@
+ 
+ #include "chrome/browser/ui/views/page_info/page_info_bubble_view.h"
+ 
++#include <algorithm>
+ #include <memory>
++#include <string>
+ 
++#include "base/strings/string_util.h"
++#include "chrome/browser/browser_process.h"
+ #include "chrome/browser/page_info/page_info_features.h"
+ #include "chrome/browser/platform_util.h"
+ #include "chrome/browser/ui/browser_window.h"
+@@ -22,6 +26,7 @@
+ #include "chrome/browser/ui/views/page_info/page_info_merchant_trust_coordinator.h"
+ #include "chrome/browser/ui/views/page_info/page_info_security_content_view.h"
+ #include "chrome/browser/ui/views/page_info/page_info_view_factory.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/dom_distiller/core/url_constants.h"
+ #include "components/dom_distiller/core/url_utils.h"
+ #include "components/page_info/core/features.h"
+@@ -29,12 +34,16 @@
+ #include "components/strings/grit/components_branded_strings.h"
+ #include "components/strings/grit/components_strings.h"
+ #include "components/strings/grit/privacy_sandbox_strings.h"
++#include "components/url_formatter/elide_url.h"
++#include "components/url_formatter/url_formatter.h"
+ #include "content/public/common/url_constants.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/views/accessibility/view_accessibility.h"
++#include "ui/views/controls/label.h"
+ #include "ui/views/layout/box_layout.h"
++#include "ui/views/style/typography.h"
+ #include "url/gurl.h"
+ 
+ #if BUILDFLAG(ENABLE_EXTENSIONS_CORE)
+@@ -78,8 +87,11 @@
+ //  - Top-level MIME-handler-rendered tabs.
+ bool ShouldRouteToInternalBubble(const GURL& url,
+                                  content::WebContents* web_contents) {
++  // TabRipple: a frozen tab's saved copy is an internal page too. Its
++  // tabripple://frozen origin has no site settings worth showing.
+   if (PageInfo::IsFileOrInternalPage(url) ||
+-      url.SchemeIs(dom_distiller::kDomDistillerScheme)) {
++      url.SchemeIs(dom_distiller::kDomDistillerScheme) ||
++      tabripple::IsFrozenPageUrl(url)) {
+     return true;
+   }
+   return IsExtensionPageInfoBubble(url, web_contents);
+@@ -123,7 +135,16 @@
+                              PageInfoBubbleViewBase::BUBBLE_INTERNAL_PAGE,
+                              web_contents) {
+   int text = IDS_PAGE_INFO_INTERNAL_PAGE;
+-  if (IsExtensionPageInfoBubble(url, web_contents)) {
++  // TabRipple: there is no Chromium string for a saved copy, and adding one
++  // would mean new grit/translation entries. TabRipple ships ko and en.
++  std::u16string tabripple_title;
++  const GURL tabripple_original_url = tabripple::GetFrozenPageOriginalUrl(url);
++  if (tabripple_original_url.is_valid()) {
++    tabripple_title =
++        base::StartsWith(g_browser_process->GetApplicationLocale(), "ko")
++            ? u"저장된 화면이에요."
++            : u"This is a saved copy of the page.";
++  } else if (IsExtensionPageInfoBubble(url, web_contents)) {
+     text = IDS_PAGE_INFO_EXTENSION_PAGE;
+   } else if (url.SchemeIs(content::kViewSourceScheme)) {
+     text = IDS_PAGE_INFO_VIEW_SOURCE_PAGE;
+@@ -144,15 +165,33 @@
+ 
+   // Title insets assume there is content (and thus have no bottom padding). Use
+   // dialog insets to get the bottom margin back.
+-  set_frame_margins({.contents = gfx::Insets(),
+-                     .title = ChromeLayoutProvider::Get()->GetInsetsMetric(
+-                         views::INSETS_DIALOG)});
+-
+-  set_fixed_width(ChromeLayoutProvider::Get()->GetDistanceMetric(
+-      views::DISTANCE_BUBBLE_PREFERRED_WIDTH));
++  const gfx::Insets dialog_insets =
++      ChromeLayoutProvider::Get()->GetInsetsMetric(views::INSETS_DIALOG);
++  if (tabripple_original_url.is_valid()) {
++    // TabRipple: a frozen tab's bubble has content, the original address
++    // below the title, so the dialog's bottom margin goes below that.
++    set_frame_margins(
++        {.contents =
++             gfx::Insets::TLBR(ChromeLayoutProvider::Get()->GetDistanceMetric(
++                                   views::DISTANCE_RELATED_CONTROL_VERTICAL),
++                               dialog_insets.left(), dialog_insets.bottom(),
++                               dialog_insets.right()),
++         .title = gfx::Insets::TLBR(dialog_insets.top(), dialog_insets.left(),
++                                    0, dialog_insets.right())});
++  } else {
++    set_frame_margins({.contents = gfx::Insets(), .title = dialog_insets});
++  }
+ 
+-  SetTitle(text);
++  const int fixed_width = ChromeLayoutProvider::Get()->GetDistanceMetric(
++      views::DISTANCE_BUBBLE_PREFERRED_WIDTH);
++  set_fixed_width(fixed_width);
+ 
++  if (!tabripple_title.empty()) {
++    SetTitle(tabripple_title);
++  } else {
++    SetTitle(text);
++  }
++
+   views::BubbleDialogDelegateView::CreateBubble(this);
+ 
+   SetLayoutManager(std::make_unique<views::BoxLayout>(
+@@ -166,6 +205,26 @@
+   title_label->SetFontList(views::Label::GetDefaultFontList());
+   title_label->SetMultiLine(true);
+   title_label->SetElideBehavior(gfx::NO_ELIDE);
++
++  // TabRipple: show the frozen copy's original address the way Chromium
++  // shows URLs in bubbles: formatted, elided to the bubble's width (keeping
++  // the registrable domain), laid out as a URL, with the full address in the
++  // tooltip and the accessible name.
++  if (tabripple_original_url.is_valid()) {
++    const std::u16string full_url =
++        url_formatter::FormatUrl(tabripple_original_url);
++    auto* url_label = AddChildView(std::make_unique<views::Label>(
++        std::u16string(), views::style::CONTEXT_DIALOG_BODY_TEXT,
++        views::style::STYLE_SECONDARY));
++    url_label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
++    url_label->SetDirectionalityMode(
++        gfx::DirectionalityMode::DIRECTIONALITY_AS_URL);
++    url_label->SetText(url_formatter::ElideUrl(
++        tabripple_original_url, url_label->font_list(),
++        std::max(0, fixed_width - dialog_insets.width())));
++    url_label->SetCustomTooltipText(full_url);
++    url_label->GetViewAccessibility().SetName(full_url);
++  }
+ 
+   // TODO(crbug.com/343325197) Remove this SizeToContents() once this bug is
+   // fixed.
+diff --git a/components/dom_distiller/core/tabripple_frozen_url.h b/components/dom_distiller/core/tabripple_frozen_url.h
+new file mode 100644
+--- /dev/null
++++ b/components/dom_distiller/core/tabripple_frozen_url.h
+@@ -0,0 +1,57 @@
++// Copyright 2026 The TabRipple Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++// TabRipple patch
++// (desktop/scripts/patches/chromium/0001-frozen-tab-display-url.patch).
++//
++// TabRipple shows a frozen tab as a saved copy served from its own internal
++// scheme: tabripple://frozen[-z<digits>]/<id>?u=<percent-encoded original URL>.
++// Like Reader Mode's chrome-distiller:// pages, the browser UI should show the
++// original page URL instead of that internal URL. This lives next to the
++// dom_distiller URL helpers because every call site that maps Reader Mode URLs
++// already depends on this library.
++//
++// DISPLAY ONLY. The navigation entry, the committed URL, the origin and the
++// security state keep the real tabripple:// URL; this is not a virtual URL.
++
++#ifndef COMPONENTS_DOM_DISTILLER_CORE_TABRIPPLE_FROZEN_URL_H_
++#define COMPONENTS_DOM_DISTILLER_CORE_TABRIPPLE_FROZEN_URL_H_
++
++#include <string>
++#include <string_view>
++
++class GURL;
++
++namespace tabripple {
++
++inline constexpr char kTabRippleScheme[] = "tabripple";
++
++// Returns the original page URL for a TabRipple frozen-tab URL, or an empty
++// (invalid) GURL when |url| is not one. Only accepts a valid URL whose scheme
++// is exactly "tabripple", whose host is exactly "frozen" or "frozen-z<digits>",
++// with no user info or port, a non-root path (the copy id), and a "u" query
++// parameter that parses to a valid http:// or https:// URL. Anything else
++// (other hosts, other schemes in "u", malformed values) is shown as-is.
++GURL GetFrozenPageOriginalUrl(const GURL& url);
++
++// Returns whether GetFrozenPageOriginalUrl(url) yields a URL.
++bool IsFrozenPageUrl(const GURL& url);
++
++// The mark TabRipple puts in front of a frozen copy's <title> so the tab strip
++// shows the tab is frozen: U+23F8 and a space (desktop/core/src/frozen_mark.rs,
++// MARK and prefixed()). Keep the two in sync.
++inline constexpr std::u16string_view kFrozenPageTitleMark = u"\u23F8 ";
++
++// Returns the original page title for a tab showing |url| with |title|: when
++// |url| is a frozen-tab URL (IsFrozenPageUrl) and |title| starts with
++// kFrozenPageTitleMark, the mark is removed once. Otherwise |title| is returned
++// unchanged, so an ordinary site whose title happens to start with the mark
++// keeps it. Use it wherever the original URL is paired with the tab's title
++// (bookmarks, drags).
++std::u16string StripFrozenPageTitleMark(const GURL& url,
++                                        std::u16string_view title);
++
++}  // namespace tabripple
++
++#endif  // COMPONENTS_DOM_DISTILLER_CORE_TABRIPPLE_FROZEN_URL_H_
+diff --git a/components/dom_distiller/core/tabripple_frozen_url.cc b/components/dom_distiller/core/tabripple_frozen_url.cc
+new file mode 100644
+--- /dev/null
++++ b/components/dom_distiller/core/tabripple_frozen_url.cc
+@@ -0,0 +1,73 @@
++// Copyright 2026 The TabRipple Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
++
++#include <string>
++#include <string_view>
++
++#include "base/strings/string_util.h"
++#include "net/base/url_util.h"
++#include "url/gurl.h"
++
++namespace tabripple {
++
++namespace {
++
++constexpr std::string_view kFrozenHost = "frozen";
++constexpr std::string_view kZoomHostPrefix = "frozen-z";
++constexpr char kOriginalUrlKey[] = "u";
++
++// "frozen" or "frozen-z<digits>" (the per-zoom-step hosts, e.g. frozen-z110).
++bool IsFrozenHost(std::string_view host) {
++  if (host == kFrozenHost) {
++    return true;
++  }
++  if (!host.starts_with(kZoomHostPrefix)) {
++    return false;
++  }
++  std::string_view digits = host.substr(kZoomHostPrefix.size());
++  if (digits.empty() || digits.size() > 4) {
++    return false;
++  }
++  for (char c : digits) {
++    if (!base::IsAsciiDigit(c)) {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace
++
++GURL GetFrozenPageOriginalUrl(const GURL& url) {
++  if (!url.is_valid() || !url.SchemeIs(kTabRippleScheme) ||
++      url.has_username() || url.has_password() || url.has_port() ||
++      !IsFrozenHost(url.host()) || url.path().size() <= 1) {
++    return GURL();
++  }
++  std::string original;
++  if (!net::GetValueForKeyInQuery(url, kOriginalUrlKey, &original)) {
++    return GURL();
++  }
++  GURL original_url(original);
++  if (!original_url.is_valid() || !original_url.SchemeIsHTTPOrHTTPS()) {
++    return GURL();
++  }
++  return original_url;
++}
++
++bool IsFrozenPageUrl(const GURL& url) {
++  return GetFrozenPageOriginalUrl(url).is_valid();
++}
++
++std::u16string StripFrozenPageTitleMark(const GURL& url,
++                                        std::u16string_view title) {
++  if (IsFrozenPageUrl(url) && title.starts_with(kFrozenPageTitleMark)) {
++    title.remove_prefix(kFrozenPageTitleMark.size());
++  }
++  return std::u16string(title);
++}
++
++}  // namespace tabripple
+diff --git a/components/dom_distiller/core/tabripple_frozen_url_unittest.cc b/components/dom_distiller/core/tabripple_frozen_url_unittest.cc
+new file mode 100644
+--- /dev/null
++++ b/components/dom_distiller/core/tabripple_frozen_url_unittest.cc
+@@ -0,0 +1,119 @@
++// Copyright 2026 The TabRipple Authors
++// Use of this source code is governed by a BSD-style license that can be
++// found in the LICENSE file.
++
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
++
++#include "testing/gtest/include/gtest/gtest.h"
++#include "url/gurl.h"
++#include "url/url_util.h"
++
++namespace tabripple {
++
++namespace {
++
++// TabRipple registers its scheme as standard (CefSchemeRegistrar).
++class TabRippleFrozenUrlTest : public testing::Test {
++ protected:
++  TabRippleFrozenUrlTest() {
++    url::AddStandardScheme(kTabRippleScheme, url::SCHEME_WITH_HOST);
++  }
++
++ private:
++  url::ScopedSchemeRegistryForTests scoped_registry_;
++};
++
++TEST_F(TabRippleFrozenUrlTest, ExtractsOriginalUrl) {
++  EXPECT_EQ(GURL("https://example.com/a?b=1&c=2#x"),
++            GetFrozenPageOriginalUrl(GURL(
++                "tabripple://frozen/abc?u=https%3A%2F%2Fexample.com%2Fa%3Fb%3D1"
++                "%26c%3D2%23x")));
++  // Zoom-step hosts, extra parameters and sub-paths of the same copy.
++  EXPECT_EQ(GURL("http://example.com/"),
++            GetFrozenPageOriginalUrl(
++                GURL("tabripple://frozen-z110/abc?u=http%3A%2F%2Fexample.com%2F"
++                     "&lz=1&t=Title")));
++  EXPECT_EQ(GURL("https://example.com/"),
++            GetFrozenPageOriginalUrl(GURL(
++                "tabripple://frozen/abc/revive?u=https%3A%2F%2Fexample.com")));
++  EXPECT_TRUE(IsFrozenPageUrl(
++      GURL("tabripple://frozen-z25/abc?u=https%3A%2F%2Fexample.com")));
++}
++
++TEST_F(TabRippleFrozenUrlTest, RejectsEverythingElse) {
++  const char* const kNotFrozen[] = {
++      // Other schemes and hosts.
++      "https://frozen/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple-x://frozen/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple://archive/?u=https%3A%2F%2Fexample.com",
++      "tabripple://settings/?u=https%3A%2F%2Fexample.com",
++      "tabripple://frozen.evil.com/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple://frozenx/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple://frozen-z/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple://frozen-zx/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple://frozen-z11a/abc?u=https%3A%2F%2Fexample.com",
++      "tabripple://frozen-z12345/abc?u=https%3A%2F%2Fexample.com",
++      // No copy id.
++      "tabripple://frozen/?u=https%3A%2F%2Fexample.com",
++      // Missing, empty or non-http(s) original URL.
++      "tabripple://frozen/abc",
++      "tabripple://frozen/abc?url=https%3A%2F%2Fexample.com",
++      "tabripple://frozen/abc?u=",
++      "tabripple://frozen/abc?u=example.com",
++      "tabripple://frozen/abc?u=javascript%3Aalert(1)",
++      "tabripple://frozen/abc?u=data%3Atext%2Fhtml%2Cx",
++      "tabripple://frozen/abc?u=file%3A%2F%2F%2Fetc%2Fpasswd",
++      "tabripple://frozen/abc?u=chrome%3A%2F%2Fsettings",
++      ("tabripple://frozen/abc?u=tabripple%3A%2F%2Ffrozen%2Fx%3Fu%3Dhttps"
++       "%253A%252F%252Fexample.com"),
++      "tabripple://frozen/abc?u=http%3A%2F%2F",
++  };
++  for (const char* url : kNotFrozen) {
++    EXPECT_FALSE(GetFrozenPageOriginalUrl(GURL(url)).is_valid()) << url;
++    EXPECT_FALSE(IsFrozenPageUrl(GURL(url))) << url;
++  }
++  EXPECT_FALSE(IsFrozenPageUrl(GURL()));
++}
++
++TEST_F(TabRippleFrozenUrlTest, StripsTitleMarkOnFrozenUrls) {
++  const GURL frozen("tabripple://frozen/abc?u=https%3A%2F%2Fexample.com");
++  const GURL zoomed("tabripple://frozen-z110/abc?u=https%3A%2F%2Fexample.com");
++  EXPECT_EQ(u"Mail", StripFrozenPageTitleMark(frozen, u"\u23F8 Mail"));
++  EXPECT_EQ(u"a <b> & c",
++            StripFrozenPageTitleMark(zoomed, u"\u23F8 a <b> & c"));
++  EXPECT_EQ(u"", StripFrozenPageTitleMark(frozen, u"\u23F8 "));
++  // Only one mark is removed: the original title may itself start with it.
++  EXPECT_EQ(u"\u23F8 Paused",
++            StripFrozenPageTitleMark(frozen, u"\u23F8 \u23F8 Paused"));
++  EXPECT_EQ(u"  leading spaces",
++            StripFrozenPageTitleMark(frozen, u"\u23F8   leading spaces"));
++}
++
++TEST_F(TabRippleFrozenUrlTest, KeepsTitleOtherwise) {
++  const GURL frozen("tabripple://frozen/abc?u=https%3A%2F%2Fexample.com");
++  // Unmarked titles, and a mark without its space or not at the front.
++  EXPECT_EQ(u"Mail", StripFrozenPageTitleMark(frozen, u"Mail"));
++  EXPECT_EQ(u"", StripFrozenPageTitleMark(frozen, u""));
++  EXPECT_EQ(u"\u23F8", StripFrozenPageTitleMark(frozen, u"\u23F8"));
++  EXPECT_EQ(u"\u23F8Mail", StripFrozenPageTitleMark(frozen, u"\u23F8Mail"));
++  EXPECT_EQ(u" \u23F8 Mail", StripFrozenPageTitleMark(frozen, u" \u23F8 Mail"));
++  EXPECT_EQ(u"Mail \u23F8 ", StripFrozenPageTitleMark(frozen, u"Mail \u23F8 "));
++  // An ordinary site whose title starts with the mark keeps it, and so does
++  // any tabripple:// page that is not a frozen copy.
++  const char* const kNotFrozen[] = {
++      "https://example.com/",
++      "tabripple://archive/",
++      "tabripple://frozen/abc",
++      "tabripple://frozen/abc?u=javascript%3Aalert(1)",
++  };
++  for (const char* url : kNotFrozen) {
++    EXPECT_EQ(u"\u23F8 Mail",
++              StripFrozenPageTitleMark(GURL(url), u"\u23F8 Mail"))
++        << url;
++  }
++  EXPECT_EQ(u"\u23F8 Mail", StripFrozenPageTitleMark(GURL(), u"\u23F8 Mail"));
++}
++
++}  // namespace
++
++}  // namespace tabripple

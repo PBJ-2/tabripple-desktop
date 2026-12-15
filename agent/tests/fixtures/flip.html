@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Flip</title>
+<body style="margin:0;font:16px sans-serif"><p>Outer flip text</p>
+<iframe id="f" style="display:block;width:400px;height:80px" src="flip-a.html"></iframe>
+<script>
+// iframe이 같은 사이트의 두 문서를 빠르게 오간다(하나는 숨기는 주소)
+let n = 0;
+setInterval(() => { n++; document.getElementById('f').src = n % 2 ? 'flip-secret.html' : 'flip-a.html'; }, 20);
+</script>

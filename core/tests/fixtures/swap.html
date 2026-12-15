@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>swap page</title>
+<style>
+  body { margin: 0; font: 16px/1.5 system-ui, sans-serif; color: #202124; background: #fff; }
+  header { position: sticky; top: 0; z-index: 2; height: 56px; padding: 0 24px; display: flex; align-items: center; gap: 24px; background: #1a73e8; color: #fff; font-weight: 600; }
+  header a { color: #fff; text-decoration: none; }
+  section { box-sizing: border-box; height: 900px; padding: 32px 48px; border-bottom: 1px solid #dadce0; }
+  section h2 { margin: 0 0 16px; font-size: 40px; }
+  section p { max-width: 760px; }
+  .card { display: inline-block; width: 220px; height: 140px; margin: 12px 12px 0 0; border-radius: 12px; }
+</style>
+<body>
+<header><span>Swap Weekly</span><a href="plain.html">News</a><a href="plain.html">Sports</a><a href="plain.html">Opinion</a></header>
+<script>
+  // 띠마다 다른 색과 글: 어느 자리의 화면인지 프레임만 보고 가린다(맨 위·중간·제자리)
+  const hues = [12, 48, 96, 150, 200, 250, 290, 330];
+  for (let i = 0; i < 8; i++) {
+    const s = document.createElement('section');
+    s.style.background = `hsl(${hues[i]} 70% 92%)`;
+    let cards = '';
+    for (let k = 0; k < 4; k++) cards += `<span class="card" style="background:hsl(${(hues[i] + k * 40) % 360} 60% ${55 + k * 6}%)"></span>`;
+    s.innerHTML = `<h2>Section ${i + 1}</h2><p>Paragraph ${i + 1}: the quick brown fox jumps over the lazy dog. Pack my box with five dozen liquor jugs. ` +
+      `Sphinx of black quartz, judge my vow. How vexingly quick daft zebras jump.</p><p>Second paragraph of section ${i + 1} with a <a href="plain.html">link</a>.</p>${cards}`;
+    document.body.appendChild(s);
+  }
+</script>
+</body>

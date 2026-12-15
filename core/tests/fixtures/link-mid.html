@@ -1,0 +1,15 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>link middle click</title>
+<body style="margin:0;font:20px/1.4 sans-serif">
+<!-- 가운데 단추 눌림: 크롬은 링크에 mousedown·mouseup·auxclick만 보내고 click은 보내지 않는다. 페이지가 auxclick을 막으면 열지 않는다 -->
+<p style="margin:20px"><a href="/ref-target?c=midopen">middle-click link</a></p>
+<p style="margin:20px"><a id="block" href="/ref-target?c=midblock">middle-click link the page blocks</a></p>
+<div style="height:1500px"></div>
+<script>
+window.CL = { click: 0, aux: 0 };
+document.addEventListener('click', () => { CL.click++; }, true);
+document.addEventListener('auxclick', () => { CL.aux++; }, true);
+document.getElementById('block').addEventListener('auxclick', (e) => { if (e.button === 1) e.preventDefault(); });
+</script>
+</body>

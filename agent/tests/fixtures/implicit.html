@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Implicit</title>
+<body style="margin:0;font:16px sans-serif">
+<!-- 기본 단추의 formaction이 스크립트 -->
+<form id="f1" action="result.html" method="get"><input id="q1" name="q" aria-label="Q1"><button type="submit" formaction="javascript:void(document.title='fa-pwned')">Go 1</button></form>
+<!-- 기본 단추는 type=button을 건너뛴 두 번째 단추 -->
+<form id="f3" action="result.html" method="get"><input id="q3" name="q" aria-label="Q3"><button type="button">Plain</button><button formaction="javascript:void(document.title='second-pwned')">Second 3</button></form>
+<!-- 첫 제출 단추가 안전하면 뒤의 단추는 기본 단추가 아니다 -->
+<form id="f4" action="result.html" method="get"><button type="submit" formaction="result.html?x=1">Good first</button><input id="q4" name="q" aria-label="Q4"><button formaction="javascript:void(document.title='later-pwned')">Later 4</button></form>
+<!-- form= 으로 이어진 단추가 트리에서 폼보다 앞에 있다 -->
+<button form="f5" formaction="javascript:void(document.title='assoc-pwned')">Assoc 5</button>
+<form id="f5" action="result.html" method="get"><input id="q5" name="q" aria-label="Q5"></form>
+<!-- name=action 입력칸이 form.action을 가린다 -->
+<form id="f6" action="javascript:void(document.title='clobber-pwned')" method="get"><input id="q6" name="q" aria-label="Q6"><input name="action" value="x"></form>
+<!-- 폼 action이 스크립트 -->
+<form id="f2" action="javascript:void(document.title='act-pwned')"><input id="q2" name="q" aria-label="Q2"></form>
+<!-- 기본 단추가 input type=image(form.elements에 들지 않는다) -->
+<form id="f8" action="result.html" method="get"><input id="q8" name="q" aria-label="Q8"><input type="image" alt="Img 8" formaction="javascript:void(document.title='image-pwned')"><button type="submit">Later 8</button></form>
+<!-- 안전한 폼 -->
+<form id="f7" action="result.html" method="get"><input id="q7" name="q" aria-label="Q7"><button type="submit">Go 7</button></form>

@@ -1,0 +1,119 @@
+<!doctype html><html><head><meta charset="utf-8"><title>stealth</title>
+<script>
+  // 컨트롤러의 흔적을 찾으려는 페이지. 페이지 자신의 것은 모두 `pg_`로 시작하는 전역에 둔다(지문에서 뺀다).
+  // 첫 스크립트: 아무도 건드리기 전의 지문(창의 자기 속성, 네이티브 함수의 toString·설명자, 몇몇 객체의 자기 속성)
+  (() => {
+    const T = Function.prototype.toString, gopn = Object.getOwnPropertyNames, gops = Object.getOwnPropertySymbols, gopd = Object.getOwnPropertyDescriptor;
+    const paths = [
+      ['window', 'AudioContext'], ['window', 'webkitAudioContext'], ['window', 'OfflineAudioContext'], ['window', 'MediaStreamTrack'], ['window', 'MediaStream'],
+      ['AudioContext.prototype', 'resume'], ['BaseAudioContext.prototype', 'createOscillator'], ['AudioNode.prototype', 'connect'],
+      ['AudioScheduledSourceNode.prototype', 'start'], ['HTMLMediaElement.prototype', 'play'], ['HTMLMediaElement.prototype', 'pause'],
+      ['MediaDevices.prototype', 'getUserMedia'], ['MediaDevices.prototype', 'getDisplayMedia'], ['MediaDevices.prototype', 'enumerateDevices'],
+      ['EventTarget.prototype', 'addEventListener'], ['EventTarget.prototype', 'dispatchEvent'], ['History.prototype', 'replaceState'],
+      ['History.prototype', 'pushState'], ['History.prototype', 'state'], ['Function.prototype', 'toString'], ['window', 'fetch'], ['window', 'setTimeout'],
+    ];
+    const resolve = (p) => (p === 'window' ? window : p.split('.').reduce((o, k) => o && o[k], window));
+    window.pg_fingerprint = () => {
+      const out = { names: gopn(window).filter((n) => !n.startsWith('pg_')).sort(), symbols: gops(window).map(String), fns: {}, own: {}, protoOwn: {} };
+      for (const [owner, name] of paths) {
+        const o = resolve(owner);
+        const d = o && gopd(o, name);
+        if (!d) { out.fns[owner + '.' + name] = null; continue; }
+        const f = 'value' in d ? d.value : d.get;
+        out.fns[owner + '.' + name] = { kind: 'value' in d ? 'value' : 'accessor', w: !!d.writable, e: d.enumerable, c: d.configurable,
+          src: typeof f === 'function' ? T.call(f) : typeof f, name: typeof f === 'function' ? f.name : '', len: typeof f === 'function' ? f.length : -1 };
+      }
+      for (const [label, o] of [['navigator', navigator], ['mediaDevices', navigator.mediaDevices], ['history', history], ['document', document], ['location', location]]) out.own[label] = gopn(o).sort().join();
+      for (const p of ['HTMLMediaElement.prototype', 'AudioContext.prototype', 'BaseAudioContext.prototype', 'MediaDevices.prototype', 'EventTarget.prototype', 'History.prototype', 'Document.prototype', 'Window.prototype']) out.protoOwn[p] = gopn(resolve(p)).sort().join();
+      out.audioCtor = AudioContext.prototype.constructor === AudioContext && T.call(AudioContext) === 'function AudioContext() { [native code] }';
+      out.trProps = gopn(window).filter((n) => /^__tr|^cdc_|^\$cdc|binding/i.test(n));
+      return JSON.stringify(out);
+    };
+    window.pg_fp0 = window.pg_fingerprint();
+    window.pg_state0 = JSON.stringify(history.state);
+  })();
+</script>
+<script>
+  // 둘째 스크립트: 컨트롤러가 페이지 세계에서 읽거나 부를 만한 것마다 덫(부른 횟수를 센다). 페이지 자신이 부를 때는 `pg_self` 안에서 불러 세지 않는다.
+  // `?globals=1`이면 전역 인터페이스 객체와 캡처 상태 게터에도 덫을 놓는다(컨트롤러는 그때 판단을 못 해 막는 쪽으로 가야 한다).
+  (() => {
+    const hits = (window.pg_hits = {});
+    let self = 0;
+    window.pg_self = (f) => { self++; try { return f(); } finally { self--; } };
+    const count = (k) => { if (!self) hits[k] = (hits[k] || 0) + 1; };
+    const wrapGet = (o, name) => {
+      const d = Object.getOwnPropertyDescriptor(o, name);
+      if (!d || !d.get) return;
+      Object.defineProperty(o, name, { ...d, get() { count(name + ':get'); return d.get.call(this); } });
+    };
+    const wrapFn = (o, name) => {
+      const d = Object.getOwnPropertyDescriptor(o, name);
+      if (!d || typeof d.value !== 'function') return;
+      const f = d.value;
+      Object.defineProperty(o, name, { ...d, value: function (...a) { count(name); return f.apply(this, a); } });
+    };
+    for (const n of ['paused', 'ended', 'muted', 'volume', 'readyState', 'srcObject', 'currentSrc', 'currentTime', 'webkitAudioDecodedByteCount']) wrapGet(HTMLMediaElement.prototype, n);
+    for (const n of ['state', 'currentTime']) wrapGet(BaseAudioContext.prototype, n);
+    wrapFn(MediaStream.prototype, 'getTracks');
+    wrapGet(HTMLInputElement.prototype, 'value');
+    wrapGet(HTMLTextAreaElement.prototype, 'value');
+    wrapGet(Document.prototype, 'visibilityState');
+    wrapGet(History.prototype, 'state');
+    wrapGet(Node.prototype, 'isConnected');
+    wrapGet(Element.prototype, 'shadowRoot');
+    wrapGet(HTMLElement.prototype, 'isContentEditable');
+    for (const n of ['userActivation', 'mediaDevices', 'permissions']) wrapGet(Navigator.prototype, n);
+    for (const n of ['querySelectorAll', 'querySelector']) { wrapFn(Document.prototype, n); wrapFn(Element.prototype, n); }
+    wrapFn(Element.prototype, 'getBoundingClientRect');
+    wrapFn(EventTarget.prototype, 'dispatchEvent');
+    wrapFn(EventTarget.prototype, 'addEventListener');
+    wrapFn(History.prototype, 'replaceState');
+    wrapFn(Location.prototype, 'replace');
+    wrapFn(window, 'scrollTo');
+    for (const n of ['scrollX', 'scrollY', 'innerWidth', 'innerHeight', 'devicePixelRatio']) wrapGet(window, n);
+    if (location.search.includes('globals=1')) {
+      wrapGet(MediaStreamTrack.prototype, 'readyState');
+      wrapGet(MediaStream.prototype, 'active');
+      for (const n of ['MediaStreamTrack', 'MediaStream', 'AudioContext', 'HTMLMediaElement']) {
+        const v = window[n];
+        Object.defineProperty(window, n, { configurable: true, enumerable: false, get() { count('global:' + n); return v; }, set(x) {} });
+      }
+    }
+    // 예전 페이지 세계 도구가 쓰던 질문 이벤트
+    pg_self(() => addEventListener('__tr_media_q', () => count('event:__tr_media_q'), true));
+  })();
+</script></head>
+<body style="margin:0"><p>stealth</p>
+<input id="i" style="width:300px;height:30px;display:block">
+<script>
+  // 페이지 자신의 일(모두 `pg_self` 안에서): 소리, 카메라, 이탈 확인, 좌표
+  (() => {
+    const wav = () => {
+      const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+      const s = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
+      s(0, 'RIFF'); v.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, 'data'); v.setUint32(40, n, true);
+      for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(20 * Math.sin(i / 3));
+      return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+    };
+    let audio = null, ctx = null, stream = null;
+    const unload = (e) => { e.preventDefault(); e.returnValue = ''; };
+    window.pg_play = () => pg_self(() => {
+      audio = new Audio(wav());
+      audio.loop = true;
+      ctx = new AudioContext();
+      const o = ctx.createOscillator();
+      o.connect(ctx.destination);
+      o.start();
+      return Promise.all([audio.play(), ctx.resume()]).then(() => 'playing');
+    });
+    window.pg_stopPlay = () => pg_self(() => { audio.pause(); audio = null; return ctx.close().then(() => { ctx = null; return 'stopped'; }); });
+    window.pg_capture = () => pg_self(() => navigator.mediaDevices.getUserMedia({ video: true, audio: true }).then((s) => { stream = s; return 'capturing'; }));
+    window.pg_stopCapture = () => pg_self(() => { for (const t of stream.getTracks()) t.stop(); stream = null; return 'stopped'; });
+    window.pg_leaveGuard = (on) => pg_self(() => (on ? addEventListener : removeEventListener)('beforeunload', unload));
+    window.pg_center = (id) => pg_self(() => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    window.pg_value = (id) => pg_self(() => document.getElementById(id).value);
+    window.pg_report = () => pg_self(() => JSON.stringify({ hits: pg_hits, fp: pg_fingerprint(), fp0: pg_fp0, state0: pg_state0 }));
+  })();
+</script>
+</body></html>

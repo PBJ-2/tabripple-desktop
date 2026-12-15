@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Rotating card</title>
+<style>
+html,body{margin:0;font:18px/1.4 sans-serif}
+.row{height:60px;box-sizing:border-box;padding:16px 24px;border-bottom:1px solid #999}
+.row:nth-child(odd){background:#e8eef8}
+#card{height:40px;background:#c33;color:#fff;padding:8px 24px;box-sizing:border-box}
+</style>
+<div id="list"></div>
+<script>
+// A news card that rotates to a taller story while the tab is in the background, pushing everything below it down.
+const list = document.getElementById('list');
+for (let i = 0; i < 60; i++) {
+  if (i === 14) { const c = document.createElement('div'); c.id = 'card'; c.textContent = 'short story'; list.append(c); }
+  const d = document.createElement('div'); d.className = 'row'; d.textContent = 'row ' + i; list.append(d);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) setTimeout(() => { const c = document.getElementById('card'); c.style.height = '100px'; c.textContent = 'a longer story that needs more room'; }, 200);
+});
+</script>

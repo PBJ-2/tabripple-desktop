@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Upload inner</title>
+<body style="margin:0;font:16px sans-serif">
+<label for="fi">Frame file</label> <input id="fi" type="file">
+<button id="fb" type="button" onclick="document.getElementById('fh').click()">Frame choose</button>
+<input id="fh" type="file" style="display:none">
+<p id="fo" role="status">none</p>
+<script>
+for (const el of document.querySelectorAll('input[type=file]')) {
+  el.addEventListener('change', () => {
+    document.getElementById('fo').textContent = el.id + ':' + [...el.files].map(f => f.name).join(',');
+  });
+}
+</script>

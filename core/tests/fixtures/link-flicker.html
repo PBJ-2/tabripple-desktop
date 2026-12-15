@@ -1,0 +1,18 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>link flicker</title>
+<body style="margin:0;font:20px/1.4 sans-serif">
+<!-- 처음 열 때는 링크가 그대로 있다. 다시 열면(되살리면) 스크립트가 그 링크를 4 ms마다 뺐다 넣는다(그리기를 다시 하는 페이지):
+     되살린 페이지에서 링크를 찾은 뒤 누르기 전에 사라질 수 있다 -->
+<p style="margin:20px"><a id="f" href="/ref-target?c=flick" target="_blank">flicker link</a></p>
+<div style="height:1500px"></div>
+<script>
+const key = 'flick' + location.search;
+if (localStorage.getItem(key)) {
+  const a = document.getElementById('f'), p = a.parentNode;
+  setInterval(() => { if (a.isConnected) a.remove(); else p.appendChild(a); }, 4);
+} else {
+  localStorage.setItem(key, '1');
+}
+</script>
+</body>

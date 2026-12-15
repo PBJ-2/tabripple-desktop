@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><title>copy rows</title>
+<!-- 복사본의 줄 시험: 키 속성(`data-id`)이 있는 줄마다 같은 글자의 "Reply"(처리기만 단 글자, 동결 때 적지 못한다)와, 그림자 루트 안에 "Remove" 단추를 둔
+     사용자 정의 요소 줄. `?shift=1`이면 되살린 문서에서 맨 위에 띠가 끼어 줄이 하나씩 밀린다(그 자리에는 앞 줄의 같은 글자·단추가 온다) -->
+<style>
+body{margin:0;font:20px sans-serif}
+#wrap{position:relative}
+.row{position:absolute;left:40px;width:560px;height:40px;line-height:40px}
+.rp{position:absolute;left:400px}
+x-row{position:absolute;left:40px;width:560px;height:40px;line-height:40px}
+#band{height:50px;background:#fd0}
+</style>
+<script>
+window.R = { a: 0, b: 0, c: 0, r1: 0, r2: 0, r3: 0 };
+function bump(k) { R[k]++; document.title = 'R:' + JSON.stringify(R); }
+customElements.define('x-row', class extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    const r = this.attachShadow({ mode: 'open' });
+    r.innerHTML = '<style>button{position:absolute;left:400px;top:4px;height:32px;font:18px sans-serif}</style><span></span><button>Remove</button>';
+    r.querySelector('span').textContent = this.getAttribute('label');
+    r.querySelector('button').addEventListener('click', () => bump(this.dataset.id));
+  }
+});
+</script>
+<div id="wrap">
+<div class="row" data-id="a" style="top:20px"><b>Alice</b> wrote a note <span class="rp">Reply</span></div>
+<div class="row" data-id="b" style="top:70px"><b>Bob</b> asked a question <span class="rp">Reply</span></div>
+<div class="row" data-id="c" style="top:120px"><b>Carol</b> shared a link <span class="rp">Reply</span></div>
+<x-row data-id="r1" label="Item one" style="top:220px"></x-row>
+<x-row data-id="r2" label="Item two" style="top:270px"></x-row>
+<x-row data-id="r3" label="Item three" style="top:320px"></x-row>
+</div>
+<script>
+for (const s of document.querySelectorAll('.rp')) s.addEventListener('click', () => bump(s.parentElement.dataset.id));
+if (/[?&]shift=1/.test(location.search)) {
+  if (sessionStorage.getItem('rowsseen')) document.getElementById('wrap').insertAdjacentHTML('beforebegin', '<div id="band"></div>');
+  sessionStorage.setItem('rowsseen', '1');
+}
+</script>
+<div style="height:1200px"></div>

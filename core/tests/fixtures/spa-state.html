@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>spa state</title>
+<script>
+  // SPA 라우터처럼 시작할 때 history.state를 읽는다(되살린 문서에서도 첫 스크립트가 상태를 보는지 확인한다)
+  window.seenAtStart = JSON.stringify(history.state);
+</script>
+<body style="margin:0;height:100vh;overflow:hidden">
+<p id="seen" style="margin:0;height:30px"></p>
+<!-- 창이 아니라 이 상자가 스크롤된다(id 없는 요소: 구조 경로로 다시 찾는다) -->
+<div class="sc" style="height:600px;overflow:auto"><div style="height:6000px;background:linear-gradient(#fff,#88f)">inner needle-inner</div></div>
+<video id="v" src="tone.wav" preload="auto" style="width:200px;height:40px"></video>
+<script>document.getElementById('seen').textContent = 'state at start: ' + window.seenAtStart;</script>

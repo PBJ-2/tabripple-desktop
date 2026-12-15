@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Edited stylesheet</title>
+<link rel="stylesheet" href="css/sheet-edit.css">
+<style>body{margin:0;font:18px/1.4 Helvetica,Arial,sans-serif}</style>
+<div class="v" id="v">OK-var-box</div>
+<div class="hideme">LEAK-edited-rule</div>
+<script>
+// The page edits one rule of its stylesheet in place; the other rules stay as written.
+const sheet = [...document.styleSheets].find((s) => s.href && s.href.endsWith('sheet-edit.css'));
+[...sheet.cssRules].find((r) => r.selectorText === '.hideme').style.display = 'none';
+</script>

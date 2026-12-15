@@ -1,0 +1,16 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Frames</title>
+<style>body{margin:0;font:15px system-ui;background:#fff}header{height:48px;background:#234;color:#fff;display:flex;align-items:center;padding:0 16px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:12px}iframe{transform:rotate(2deg);width:100%;height:520px;border:1px solid #ccc;border-radius:8px;box-sizing:border-box}
+.gl{display:block;margin:12px;width:400px;height:200px}</style></head>
+<body><header>Dashboard</header>
+<!-- 화면 대부분을 차지하는 프레임 둘(같은 출처 문서, srcdoc): 예전에는 frame_heavy로 HTML 복사본을 만들지 않았다 -->
+<div class="grid"><iframe src="frame-a.html"></iframe><iframe srcdoc="<body style='margin:0;background:#fde;font:20px system-ui'><h2 style='margin:16px'>Embedded B</h2><p style='margin:16px'>srcdoc frame</p></body>"></iframe></div>
+<!-- WebGL 캔버스(preserveDrawingBuffer 없음): 읽으면 투명하다 -->
+<canvas class="gl" width="400" height="200"></canvas>
+<p>Below the frames.</p>
+<script>
+const gl = document.querySelector('.gl').getContext('webgl');
+window.__gl = !!gl;
+if (gl) { gl.clearColor(0.2, 0.6, 0.3, 1); gl.clear(gl.COLOR_BUFFER_BIT); }
+</script></body></html>

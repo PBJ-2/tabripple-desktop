@@ -1,0 +1,2 @@
+<!doctype html><meta charset="utf-8"><title>alert on hide</title><body><h1>alert when hidden</h1>
+<script>document.addEventListener('visibilitychange', () => { if (document.hidden) setTimeout(() => alert('stuck'), 0) })</script>

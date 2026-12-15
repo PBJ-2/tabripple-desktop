@@ -1,0 +1,90 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Interactive</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;color:#222}main{padding:24px;max-width:960px}
+.row{display:flex;gap:24px;align-items:flex-start;margin:16px 0}
+/* 마우스를 올리면 색이 바뀌는 단추(전환이 걸려 있다) */
+.btn{display:inline-block;padding:10px 18px;background-color:rgb(0,0,200);color:#fff;cursor:pointer;transition:background-color .4s linear}
+.btn:hover{background-color:rgb(200,0,0)}
+/* 마우스를 올리면 열리는 메뉴(스크립트 없이 CSS만) */
+.menu{position:relative;display:inline-block;padding:8px 12px;background:#eee}
+.menu .drop{display:none;position:absolute;left:0;top:100%;width:160px;background:#fff;border:1px solid #999;padding:8px;z-index:5}
+.menu:hover .drop{display:block;animation:drop-in .3s ease-out both}
+@keyframes drop-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+/* 처음에 한 번 올라오며 나타난 카드(값을 쥐고 끝난 애니메이션). 마우스를 올리면 그림자와 테두리가 생긴다 */
+@keyframes rise{from{opacity:0;transform:translateY(24px)}to{opacity:1;transform:none}}
+.card{width:200px;height:72px;background:#cfe;animation:rise .2s ease-out both;outline:3px solid rgb(255,255,255);transition:outline-color .3s linear}
+.card:hover{outline-color:rgb(0,128,0)}
+/* 끝없이 도는 점(돌아가는 동안 마우스를 올리면 색이 바뀐다) */
+@keyframes spin{to{transform:rotate(360deg)}}
+.spinner{width:28px;height:28px;background:rgb(40,40,40);animation:spin 3s linear infinite}
+.spinner:hover{background:rgb(255,165,0)}
+/* 마우스를 올리면 멈추는 흐르는 띠 */
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(160px)}}
+.marquee{width:220px;height:28px;overflow:hidden;background:#eef}.marquee i{display:block;width:40px;height:28px;background:#36c;animation:slide 4s linear infinite}
+.marquee:hover i{animation-play-state:paused}
+/* 마우스를 올려야 도는 아이콘 */
+.wiggle{display:inline-block;width:28px;height:28px;background:#c63}
+.wiggle:hover{animation:spin 1s linear infinite}
+/* 처음에 한 번 튀어나오고 값을 쥐지 않고 끝난 알림: 복사본에서 다시 튀어나오지 않는다 */
+@keyframes pop{from{opacity:0;transform:scale(.5)}to{opacity:1;transform:none}}
+.toast{width:180px;padding:8px;background:#ffe;border:1px solid #cc9;animation:pop .2s ease-out}
+/* ::after의 밑줄이 마우스를 올리면 자란다(전환) */
+.under{position:relative;display:inline-block;padding-bottom:4px}
+.under::after{content:"";position:absolute;left:0;bottom:0;height:2px;width:0;background:rgb(0,0,0);transition:width .3s linear}
+.under:hover::after{width:100%}
+/* 처음 그려질 때 `@starting-style`에서 전환으로 나타나는 배지(살아 있는 페이지는 스크립트가 곧바로 끝냈다): 복사본을 열 때 다시 흐려졌다 나타나지 않는다 */
+.badge{display:inline-block;padding:4px 8px;background:rgb(255,220,0);opacity:1;transition:opacity 5s linear}
+@starting-style{.badge{opacity:0}}
+/* 평소에는 빛나며 돌다가 마우스를 올리면 한 번 튀는 단추(마우스를 올리면 다른 애니메이션으로 바뀐다) */
+@keyframes glow{50%{box-shadow:0 0 6px rgb(0,0,255)}}
+@keyframes bump{from{transform:scale(1)}50%{transform:scale(1.2)}to{transform:scale(1)}}
+.bump{display:inline-block;padding:6px 10px;background:#def;animation:glow 2s linear infinite}
+.bump:hover{animation:bump .8s ease-out 1}
+/* 처음에 한 번 튀어나오고 끝난 단추: 마우스를 올리면 한 번 흔들린다(같은 요소, 다른 애니메이션) */
+@keyframes shake{25%{transform:translateX(-4px)}75%{transform:translateX(4px)}}
+.shake{display:inline-block;padding:6px 10px;background:#fed;animation:pop .2s ease-out}
+.shake:hover{animation:shake 1.5s linear 1}
+/* 마우스를 올리면 말풍선(::after)이 등장 애니메이션과 함께 나타난다 */
+.tip{position:relative;display:inline-block;padding:6px 10px;background:#eee}
+.tip:hover::after{content:"Tooltip";position:absolute;left:0;top:100%;background:#333;color:#fff;padding:2px 6px;animation:drop-in 1.5s ease-out both}
+/* 뿌리 요소(`<html>`)에도 도는 애니메이션이 있다(보이지 않는 값): 복사본에서도 동결 때 순간에서 이어 돈다 */
+@keyframes rootbeat{from{outline-offset:0}to{outline-offset:1px}}
+html{animation:rootbeat 3s linear infinite}
+/* 단추 맨 앞의 SVG 아이콘(안에 `<style>`이 있고 그 안의 사각형이 돈다): 아이콘이 단추의 첫 자식이라 `:first-child` 규칙이 맞는다 */
+.ib{display:inline-flex;align-items:center;padding:6px 10px;background:#eee;border:0;font:inherit;color:#222}
+.ib>svg:first-child{margin-right:6px}
+/* 처음에 한 번 흐려지고 값을 쥐지 않고 끝난 것: 마우스를 올리면 채움만 바꾸는 규칙이 걸려 끝 값을 쥔다 */
+@keyframes dim{to{opacity:.3}}
+.fillx{display:inline-block;padding:6px 10px;background:#ddd;animation:dim .2s linear 1}
+.fillx:hover{animation-fill-mode:forwards}
+/* 안쪽 스크롤 상자 */
+#scroller{width:240px;height:96px;overflow:auto;border:1px solid #ccc}
+#scroller p{margin:0;padding:6px 8px;border-bottom:1px solid #eee}
+summary{cursor:pointer}
+p{line-height:1.5}</style>
+</head>
+<body><main>
+<h1>Interactive page</h1>
+<nav class="row"><span class="btn" id="btn">Hover me</span>
+<span class="menu" id="menu">Products<span class="drop" id="drop">Laptops<br>Phones<br>Tablets</span></span>
+<span class="under" id="under">Underlined link</span></nav>
+<div class="row"><div class="card" id="card">Card</div><div class="spinner" id="spinner"></div><div class="marquee" id="marquee"><i id="mq"></i></div><span class="wiggle" id="wiggle"></span></div>
+<div class="row"><div class="toast" id="toast">Saved</div>
+<div id="scroller"><p>Row 1</p><p>Row 2</p><p>Row 3</p><p>Row 4</p><p>Row 5</p><p>Row 6</p><p>Row 7</p><p>Row 8</p><p>Row 9</p><p>Row 10</p><p>Row 11</p><p>Row 12</p></div>
+<details id="det"><summary id="sum">More details</summary><p id="more">Hidden text that shows when the details open.</p></details></div>
+<div class="row"><span class="badge" id="badge">New</span><span class="bump" id="bump">Bump</span><span class="shake" id="shake">Shake</span><span class="tip" id="tip">Tip</span>
+<!-- 그림자 루트 안의 값을 쥐지 않고 끝난 등장 애니메이션(살아 있는 페이지는 스크립트가 곧바로 끝냈다): 복사본이 자리를 잡을 때도 다시 돌지 않는다 -->
+<x-sh id="xsh"><template shadowrootmode="open"><style>@keyframes pop2{from{opacity:0}to{opacity:1}}.t{display:inline-block;padding:6px 10px;background:#efe;animation:pop2 30s linear}</style><span class="t" id="sht">Shadow</span></template></x-sh>
+<!-- Emotion처럼 서버에서 그린 `<style>`이 그 요소 바로 앞(같은 부모의 첫 자식)에 있다: 문단은 첫 자식이 아니고 둘째 자식이다 -->
+<div class="em" id="em"><style>.em>p:first-child{color:rgb(255,0,0)}.em>:nth-child(2){font-weight:700}</style><p id="emp">Server-rendered style next to its element</p></div></div>
+<!-- 인라인 SVG의 도는 아이콘(안의 `<style>`), 페이지가 `style`에 `!important`로 적은 도는 점, 채움만 바꾸는 마우스 올림 규칙 -->
+<div class="row"><button class="ib" id="ib"><svg id="ibsvg" width="14" height="14" viewBox="0 0 14 14"><style>@keyframes turn{to{transform:rotate(360deg)}}.ibr{fill:rgb(0,170,0);transform-origin:7px 7px;animation:turn 2s linear infinite}</style><rect class="ibr" id="ibr" x="2" y="2" width="10" height="10"/></svg>Icon</button>
+<i id="imp" style="display:inline-block;width:10px;height:10px;background:#a60;animation:spin 2s linear infinite !important"></i>
+<span class="fillx" id="fillx">Dim</span></div>
+<p>This paragraph does not change. Moving the mouse over the controls above changes them the way the live page does.</p>
+<p>Static text continues below so that the moving parts are a small part of the screen.</p>
+</main>
+<script>document.getElementById('scroller').scrollTop = 30;
+for (const a of document.getElementById('badge').getAnimations()) a.finish();
+for (const a of document.getElementById('xsh').shadowRoot.getAnimations()) a.finish();</script>
+</body></html>

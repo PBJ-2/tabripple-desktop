@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>worker-inner</title>
+<body>worker in a cross-site frame
+<script>
+// 다른 사이트(다른 프로세스)의 iframe 안에서 도는 워커가 첫 메시지를 보냈다고 부모에게 알린다
+const w = new Worker(URL.createObjectURL(new Blob(['postMessage("frame-worker")'])));
+w.onmessage = (e) => parent.postMessage('worker:' + e.data, '*');
+w.onerror = () => parent.postMessage('worker:error', '*');
+</script>

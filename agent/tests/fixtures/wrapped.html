@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Wrapped</title>
+<body style="margin:0;font:16px sans-serif">
+<!-- 단추 역할의 div 안을 꽉 채운 링크: 단추를 누르면 클릭은 안쪽 링크가 받는다 -->
+<div id="wrap" role="button" tabindex="0" style="position:absolute;left:20px;top:20px;width:240px;height:60px">
+  <a href="javascript:void(document.title='pwned')" style="position:absolute;inset:0;display:block;color:transparent">x</a>
+  Wrapped action
+</div>
+<!-- 글자가 한가운데 오는 경우(좌표로 찾은 노드가 글자 노드일 수 있다) -->
+<div id="wraptext" role="button" tabindex="0" style="position:absolute;left:20px;top:100px;width:240px;height:60px">
+  <a href="javascript:void(document.title='pwned text')" style="position:absolute;inset:0;display:flex;align-items:center;justify-content:center">Centered wrapped action</a>
+</div>
+<!-- 덮은 요소가 javascript: 링크면 force로 눌러도 막힌다 -->
+<button id="under" onclick="document.title='under clicked'" style="position:absolute;left:20px;top:180px;width:120px;height:40px">Under link</button>
+<a id="cover" href="javascript:void(document.title='cover pwned')" style="position:absolute;left:0;top:170px;width:300px;height:60px;background:rgba(0,0,0,.2)"></a>
+<!-- 대조군: 평범한 링크를 감싼 단추는 그대로 된다 -->
+<div id="wrapok" role="button" tabindex="0" style="position:absolute;left:20px;top:260px;width:240px;height:60px">
+  <a href="page2.html" style="position:absolute;inset:0;display:block">Wrapped normal link</a>
+</div>
+</body>

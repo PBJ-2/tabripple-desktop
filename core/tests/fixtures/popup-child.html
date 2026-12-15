@@ -1,0 +1,8 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>popup child</title>
+<h1>Login popup</h1>
+<script>
+  // 로그인이 끝났다고 연 탭에 알린다
+  window.finish = () => { if (!window.opener) return 'no opener'; window.opener.postMessage('login-ok', '*'); return 'sent'; };
+</script>

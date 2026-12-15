@@ -1,0 +1,49 @@
+<!doctype html><meta charset="utf-8"><title>Agent ops</title>
+<body style="margin:0;font:16px sans-serif">
+<h1>Agent ops</h1>
+<p><label for="scan">Scanner</label> <input id="scan" type="text"></p>
+<p><label for="numw">Digits only</label> <input id="numw" type="text"> <label for="pin">PIN pad</label> <input id="pin" type="text"> <span id="pinview"></span></p>
+<p><label for="num">Amount</label> <input id="num" type="number"></p>
+<p><label for="todo">New todo</label> <input id="todo" type="text"></p>
+<ul id="todos"></ul>
+<p><label for="first">First field</label> <input id="first" type="text"></p>
+<p><label for="dis">Disabled field</label> <input id="dis" type="text" disabled></p>
+<p><label for="long">Long field</label> <textarea id="long"></textarea></p>
+<p><button id="push" onclick="history.pushState({}, '', '?pushed=1');document.title='Pushed'">Push state</button></p>
+<p><a id="frag" href="#section-two">Jump to section two</a></p>
+<p><button id="mobile" class="ctl" style="display:none">Menu</button><button id="desktop" class="ctl">Menu</button></p>
+<p><button class="ghost" style="display:none">Ghost one</button><button class="ghost" style="visibility:hidden">Ghost two</button></p>
+<p><a id="pop" target="_blank" href="page2.html">Open in new tab</a></p>
+<p><button id="winopen" onclick="window.open('long.html')">Open window</button></p>
+<div style="height:1500px"></div>
+<h2 id="section-two">Section two</h2>
+<script>
+document.getElementById('todo').addEventListener('keydown', (ev) => {
+  if (ev.key !== 'Enter') return;
+  const li = document.createElement('li');
+  li.textContent = ev.target.value;
+  document.getElementById('todos').append(li);
+  ev.target.value = '';
+});
+// 바코드 칸: 들어온 글을 바로 가져가고 칸을 비운다
+window.__scanned = [];
+window.__scanEnters = 0;
+document.getElementById('scan').addEventListener('input', (ev) => {
+  if (!ev.target.value) return;
+  window.__scanned.push(ev.target.value);
+  ev.target.value = '';
+});
+document.getElementById('scan').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') window.__scanEnters++; });
+// 숫자만 받는 칸: 숫자 아닌 입력은 막고, 스크립트로 들어온 값에서도 숫자 아닌 글자를 지운다
+window.__numwEnters = 0;
+const numw = document.getElementById('numw');
+numw.addEventListener('beforeinput', (ev) => { if (ev.data && /\D/.test(ev.data)) ev.preventDefault(); });
+numw.addEventListener('input', () => { numw.value = numw.value.replace(/\D/g, ''); });
+numw.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') window.__numwEnters++; });
+// PIN 패드: 칸에는 넣지 않고 제 화면(#pinview)에 옮긴다
+const pin = document.getElementById('pin');
+pin.addEventListener('beforeinput', (ev) => { ev.preventDefault(); if (ev.data) document.getElementById('pinview').textContent += ev.data.replace(/\D/g, '*'); });
+pin.addEventListener('input', () => { pin.value = ''; });
+window.__pinEnters = 0;
+pin.addEventListener('keydown', (ev) => { if (ev.key === 'Enter') window.__pinEnters++; });
+</script>

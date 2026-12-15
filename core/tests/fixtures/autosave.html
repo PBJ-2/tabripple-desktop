@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>autosave</title>
+<body style="margin:0"><p>ajax save</p>
+<form id="f"><textarea id="i" style="width:300px;height:60px"></textarea><textarea id="j" style="width:300px;height:40px"></textarea><button id="sb" type="submit" style="width:80px;height:30px">save</button></form>
+<p id="s">idle</p>
+<script>
+  // 전송을 가로채 같은 주소에서 저장하는 폼(주소는 바뀌지 않는다). ?bad면 서버가 404로 답한다(저장 실패), 아니면 200이다.
+  // ?invalid는 200으로 답하되 검증 오류를 알린다(글이 저장되지 않았다): 상태 코드만으로는 저장 성공과 가를 수 없다.
+  // ?analytics는 폼을 전송하지 않고 분석 비콘 같은 쓰기 요청만 200으로 보낸다(전송 시각과 겹쳐도 폼의 저장이 아니다).
+  // ?crossorigin은 글을 그대로 싣되 다른 출처(localhost)로 보낸다(같은 출처의 저장이 아니다).
+  // ?partial은 글 칸 둘 가운데 첫째만 싣는다(입력 중인 다른 칸은 저장되지 않았다).
+  // ?fmt=json|form|multipart는 본문을 그 모양으로 보낸다(기본은 글 칸의 값만 담은 text/plain).
+  // ?preview는 글을 그대로 싣고 같은 출처에 200으로 보내되 미리 보기 요청이다(`/post-result?preview`, 저장하지 않는다).
+  const q = new URLSearchParams(location.search);
+  const target = location.search.includes('bad') ? '/nope' : '/post-result';
+  const invalid = location.search.includes('invalid');
+  const i = document.getElementById('i'), j = document.getElementById('j'), out = document.getElementById('s');
+  const init = () => {
+    const vals = q.has('partial') ? { title: i.value } : { title: i.value, note: j.value };
+    switch (q.get('fmt')) {
+      case 'json': return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ doc: vals }) };
+      case 'form': return { method: 'POST', body: new URLSearchParams(vals) };
+      case 'multipart': { const f = new FormData(); for (const k in vals) f.append(k, vals[k]); return { method: 'POST', body: f }; }
+      default: return { method: 'POST', body: i.value };
+    }
+  };
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    out.textContent = 'saving';
+    if (q.has('analytics')) {
+      fetch('/post-result', { method: 'POST', body: 'pageview' }).then(() => { out.textContent = 'pinged'; });
+      return;
+    }
+    if (q.has('preview')) {
+      fetch('/post-result?preview', { method: 'POST', body: i.value }).then((r) => { out.textContent = r.ok ? 'previewed' : 'failed'; });
+      return;
+    }
+    const cross = q.has('crossorigin');
+    const url = cross ? 'http://localhost:' + location.port + '/post-result' : target;
+    fetch(url, cross ? { ...init(), mode: 'no-cors' } : init())
+      .then((r) => { out.textContent = !cross && !r.ok ? 'rejected ' + r.status : invalid ? 'error: title is required' : 'saved'; })
+      .catch(() => { out.textContent = 'failed'; });
+  });
+</script>

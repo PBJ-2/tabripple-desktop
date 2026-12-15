@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>hash route</title>
+<style>
+body{margin:0}.b{height:300px;font:40px sans-serif;padding:20px;box-sizing:border-box}
+.a{position:absolute;left:40px;width:220px;height:40px;box-sizing:border-box;font:22px sans-serif;display:block;padding:4px 10px;background:#fff;border:2px solid #333}
+</style>
+<script>
+// 시험용 해시 길 앱: `#/orders/<주문>` 화면마다 같은 자리에 "Cancel order" 단추 하나. 카운터는 `window.R`(어느 주문에서 눌렸는지를 적는다).
+// 두 번째 불러오기부터(`k` 질의 값별로 기억) `next=1`이면 주문 A가 없어져 앱이 다음 주문(B)의 화면으로 길을 바꾼다
+window.R = { cancel: [] };
+const P = new URLSearchParams(location.search);
+const key = 'seen-' + (P.get('k') || 'x');
+const later = localStorage.getItem(key) === '1';
+localStorage.setItem(key, '1');
+if (later && P.get('next') && location.hash === '#/orders/A') history.replaceState(null, '', '#/orders/B');
+const order = () => (location.hash.match(/^#\/orders\/(\w+)/) || [])[1] || '';
+function cancelOrder() { R.cancel.push(order()); document.title = 'R:' + JSON.stringify(R); }
+addEventListener('DOMContentLoaded', () => { document.getElementById('o').textContent = 'Order ' + order(); });
+</script>
+<h1 style="font:48px sans-serif;margin:0">Orders</h1>
+<div class="b" style="background:#fdd">block 0</div><div class="b" style="background:#dfd">block 1</div><div class="b" style="background:#ddf">block 2</div>
+<div class="b" style="background:#ffd">block 3</div><div class="b" style="background:#fdf">block 4</div><div class="b" style="background:#dff">block 5</div>
+<div class="b" style="background:#eee">block 6</div><div class="b" style="background:#fed">block 7</div><div class="b" style="background:#def">block 8</div>
+<!--split-->
+<div id="o" class="a" style="top:1450px"></div>
+<button id="cancel" class="a" style="top:1510px" onclick="cancelOrder()">Cancel order</button>
+<div style="position:absolute;top:1600px;height:1200px;width:10px"></div>
+</body>

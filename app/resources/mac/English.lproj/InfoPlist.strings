@@ -1,0 +1,9 @@
+/* Localized versions of Info.plist keys */
+
+NSHumanReadableCopyright = "© 2026 TabRipple Contributors";
+NSCameraUsageDescription = "Required when a website needs the camera for video calls or taking photos.";
+NSMicrophoneUsageDescription = "Required when a website needs the microphone for voice calls or recording.";
+NSLocationUsageDescription = "Required to share your location when a website asks for it.";
+NSLocationWhenInUseUsageDescription = "Required to share your location when a website asks for it.";
+NSBluetoothAlwaysUsageDescription = "Required when a website connects to a Bluetooth device or you sign in with a passkey on your phone.";
+NSPhotoLibraryUsageDescription = "Required to choose photos from your photo library and upload them to a website.";

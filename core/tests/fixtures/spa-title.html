@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Orders</title><body><h1>a quiet console page (single-page app)</h1>
+<script>
+// 구글 플레이 콘솔 같은 SPA: 데이터를 다 받은 뒤 제목을 한 번 다듬는다(안 읽은 수가 아니라 글자가 바뀐다). 메신저가 아니다.
+{ const m = Number(new URLSearchParams(location.search).get('mb')); if (m) { window.__hog = new Uint8Array(m << 20); for (let i = 0; i < __hog.length; i += 4096) __hog[i] = 1; } }
+setTimeout(() => { document.title = 'Orders - Console'; }, 40000);
+</script>

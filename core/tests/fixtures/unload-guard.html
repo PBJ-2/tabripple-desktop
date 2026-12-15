@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>unload guard</title>
+<body style="margin:0"><h1>editor with a leave-site prompt</h1><p style="height:2000px">draft text</p>
+<script>
+  // 작성 중인 글이 있는 편집기처럼 떠날 때 확인을 받는다. 크롬은 사용자가 이 페이지를 건드린 뒤에만 확인 창을 띄운다.
+  addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = ''; });
+</script>

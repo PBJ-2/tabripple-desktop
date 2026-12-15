@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>Zoom shot</title>
+<style>
+html, body { margin: 0; background: #fff; }
+#page { position: relative; height: 4000px; }
+.m { position: absolute; width: 40px; height: 40px; }
+</style>
+<body>
+<div id="page">
+  <div class="m" style="left:0; top:0; background:#00f"></div>
+  <div class="m" style="right:0; top:0; background:#f80"></div>
+  <div class="m" id="vbottom" style="left:0; background:#f0f"></div>
+  <div class="m" style="left:0; top:1000px; background:#ff0"></div>
+  <div class="m" style="right:0; top:1000px; background:#0ff"></div>
+  <div class="m" style="right:0; top:3000px; background:#0f0"></div>
+  <div class="m" style="right:0; bottom:0; background:#f00"></div>
+</div>
+<script>
+// 처음 보이는 화면의 맨 아래 왼쪽에 놓는다(창 높이는 시험 환경이 정한다)
+document.getElementById('vbottom').style.top = (innerHeight - 40) + 'px';
+</script>
+</body>

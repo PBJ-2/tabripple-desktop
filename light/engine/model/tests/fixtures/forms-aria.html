@@ -1,0 +1,53 @@
+<!doctype html>
+<html>
+<head><title>Forms and ARIA</title></head>
+<body>
+<header role="banner"><h1>Account</h1></header>
+<nav aria-label="Primary"><ul><li><a href="/a">Alpha</a></li><li><a href="/b" aria-current="page">Beta</a></li></ul></nav>
+<main>
+<h2 aria-level="3" role="heading">Explicit level</h2>
+<div role="heading" aria-level="4">Div heading</div>
+<form aria-label="Sign in">
+  <label for="user">User name</label>
+  <input id="user" name="user" value="alice" required>
+  <label>Password <input id="pw" type="password" value="hunter2-SECRET" aria-label="Secret field"></label>
+  <input type="password" id="pw2" value="another-SECRET">
+  <input type="email" id="mail" placeholder="you@example.test" title="Email address">
+  <input type="checkbox" id="remember" checked><label for="remember">Remember me</label>
+  <input type="radio" name="r" id="r1" aria-checked="true"><label for="r1">Radio one</label>
+  <input type="submit" value="Log in">
+  <input type="submit">
+  <input type="image" alt="Image submit" src="x.png">
+  <input type="hidden" name="csrf" value="HIDDEN-TOKEN">
+  <input type="search" id="q" list="opts" aria-labelledby="qlabel qhint">
+  <span id="qlabel">Search</span> <span id="qhint" hidden>the catalog</span>
+  <datalist id="opts"><option value="one"></datalist>
+  <select id="sel" aria-label="Plan"><option>Free</option><option selected>Pro</option></select>
+  <textarea id="ta" aria-label="Notes">first note</textarea>
+  <fieldset disabled><legend>Locked group</legend><input id="locked" aria-label="Locked input"></fieldset>
+  <button type="button" aria-expanded="false" aria-controls="m">Menu</button>
+  <button type="button" aria-pressed="true" disabled>Toggle <span aria-hidden="true">*</span></button>
+  <input type="text" id="ro" readonly value="read only value" aria-label="Fixed">
+  <input type="text" aria-invalid="true" aria-label="Bad value" value="x">
+</form>
+<img src="a.png" alt="A logo">
+<img src="b.png" alt="">
+<img src="c.png">
+<img src="d.png" title="Titled image">
+<svg role="img" aria-label="Chart"><title>ignored</title></svg>
+<table><caption>Quarterly numbers</caption><thead><tr><th scope="col">Q</th></tr></thead><tbody><tr><th scope="row">Q1</th><td>10</td></tr></tbody></table>
+<figure><img src="f.png" alt="Fig image"><figcaption>Figure caption</figcaption></figure>
+<details open><summary>More</summary>Hidden-by-default text</details>
+<div role="button" tabindex="0">Fake button</div>
+<div role="foo link">Unknown first, link second</div>
+<div role="presentation">Presented <a href="/p">inside</a></div>
+<section><h3>Plain section</h3></section>
+<section aria-labelledby="sh"><h3 id="sh">Named section</h3></section>
+<article><header><h3>Article header</h3></header><footer>Article footer</footer></article>
+<a href="https://example.test/img"><img src="l.png" alt="Linked image"></a>
+<a href="javascript:void(0)">Script link</a>
+<a href="/empty-name"><span aria-hidden="true">x</span></a>
+</main>
+<footer>Page footer</footer>
+</body>
+</html>

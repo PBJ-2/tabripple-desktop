@@ -1,0 +1,17 @@
+# TabRipple's own code, licensed under the Apache License, Version 2.0 (see the LICENSE file at the repository root).
+# 다른 워크스페이스(에이전트)가 중개자를 통해 경로로 끌어 쓰므로 워크스페이스 상속 없이 버전을 적는다.
+[package]
+name = "tabripple-cookie-state"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "TabRipple Light 쿠키 상태: 메모리 쿠키 항아리(RFC 6265 계열)와 사이트 판정. 네트워크·V8·디스크를 모른다"
+
+[lib]
+name = "tabripple_cookie_state"
+path = "src/lib.rs"
+
+[dependencies]
+url = "2"
+psl = "2"

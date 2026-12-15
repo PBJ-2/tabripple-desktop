@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>canvas app</title>
+<!-- 화면 대부분이 캔버스인 편집기인지 가르는 식(`js::CANVAS_APP`)의 시험 화면. mode로 고른다:
+     editor: 뷰포트 전체를 덮는 캔버스 하나, 창은 스크롤되지 않는다(편집기).
+     centred: 뷰포트 가운데의 70%×80% 캔버스 하나(뷰포트의 56%), 창은 스크롤되지 않는다(편집기).
+     stacked: 같은 자리에 겹쳐 쌓은 캔버스 두 층(각각 뷰포트의 30%), 창은 스크롤되지 않는다(차트 대시보드: 편집기가 아니다).
+     under-panel: 위 55%를 패널이 차지하고 그 아래 폭 전체의 차트 캔버스(뷰포트의 45%), 창은 스크롤되지 않는다(편집기가 아니다).
+     scroll: 뷰포트 전체를 덮는 캔버스 아래로 긴 글이 이어져 창이 스크롤된다(편집기가 아니다). -->
+<style>
+  html, body { margin: 0; }
+  canvas { display: block; }
+  .layer { position: absolute; left: 0; top: 0; width: 100vw; height: 30vh; }
+</style>
+<body>
+<script>
+  const mode = new URLSearchParams(location.search).get('mode') || 'editor';
+  const canvas = (cls, css) => { const c = document.createElement('canvas'); if (cls) c.className = cls; if (css) c.style.cssText = css; document.body.append(c); return c; };
+  if (mode === 'editor') {
+    document.documentElement.style.overflow = 'hidden';
+    canvas('', 'width: 100vw; height: 100vh');
+  } else if (mode === 'centred') {
+    document.documentElement.style.overflow = 'hidden';
+    canvas('', 'position: absolute; left: 15vw; top: 10vh; width: 70vw; height: 80vh');
+  } else if (mode === 'stacked') {
+    document.documentElement.style.overflow = 'hidden';
+    canvas('layer');
+    canvas('layer');
+  } else if (mode === 'under-panel') {
+    document.documentElement.style.overflow = 'hidden';
+    const panel = document.createElement('div');
+    panel.style.height = '55vh';
+    panel.textContent = 'panel';
+    document.body.append(panel);
+    canvas('', 'width: 100vw; height: 45vh');
+  } else if (mode === 'scroll') {
+    canvas('', 'width: 100vw; height: 100vh');
+    const text = document.createElement('div');
+    text.style.height = '3000px';
+    text.textContent = 'article';
+    document.body.append(text);
+  }
+</script>

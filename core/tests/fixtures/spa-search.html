@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>spa-search</title>
+<body style="margin:0"><p>spa search</p>
+<form id="f"><input id="i" style="width:300px;height:30px"><button id="sb" type="submit" style="width:80px;height:30px">search</button></form>
+<p id="r">no results</p>
+<script>
+  // 검색을 문서 이동 없이 처리하는 단일 페이지 앱: 전송하면 검색어를 주소에 싣는 경로 전환만 일어나고 입력 칸은 그대로다
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    history.pushState({}, '', '?q=' + encodeURIComponent(document.getElementById('i').value));
+    document.getElementById('r').textContent = 'results for ' + document.getElementById('i').value;
+  });
+</script>

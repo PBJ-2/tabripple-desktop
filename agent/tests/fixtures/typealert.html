@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Type alert</title>
+<body>
+<label>Search <input id="q" name="q"></label>
+<script>
+let warned = false;
+document.getElementById('q').addEventListener('input', () => { if (!warned) { warned = true; alert('typed'); } });
+</script>
+</body>

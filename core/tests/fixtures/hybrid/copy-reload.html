@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>Copy reload</title>
+<!-- A page that scrolls smoothly (as documentation sites set it) with images of no stated size above the text: reloading its copy made Chromium's own
+     scroll restoration finish a few pixels away from the stored position after the copy had been placed there. -->
+<style>html{scroll-behavior:smooth}body{margin:0 auto;max-width:960px;font:16px/1.5 serif;padding:0 20px}img{display:block;width:100%}</style>
+<h1>Copy reload</h1>
+<img src="img/hero.png" alt="">
+<img src="img/poster.png" alt="">
+<main id="m"></main>
+<script>
+const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango'.split(' ');
+let html = '';
+for (let i = 0; i < 12; i++) { let s = ''; for (let j = 0; j < 60; j++) s += words[(i * 7 + j * 3) % 20] + (j % 9 ? ' ' : ', '); html += '<p>' + i + ' ' + s + '</p>'; }
+document.getElementById('m').innerHTML = html;
+</script>

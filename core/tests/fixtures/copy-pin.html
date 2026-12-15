@@ -1,0 +1,35 @@
+<!doctype html><meta charset="utf-8"><title>copy pinned layers</title>
+<!-- 복사본의 고정 층 시험: 화면 위에 고정된 머리글, 화면 왼쪽에 고정된 목차와 그 안의 펼침 단추(위키백과의 목차 같은 것),
+     머리글 밑으로 상자가 걸쳐 있지만 가운데는 머리글 아래로 보이는 링크. 펼침 단추는 탭이 숨으면 보이게 하는 전환을 다시 시작한다 -->
+<style>
+body{margin:0;font:18px sans-serif}
+#hd{position:fixed;top:0;left:0;right:0;height:50px;background:#eee;border-bottom:1px solid #999;z-index:2}
+#hb{position:absolute;right:20px;top:8px;height:34px;font:16px sans-serif}
+main{display:flex;padding-top:50px;position:relative}
+nav{position:fixed;top:60px;left:20px;width:200px;border:1px solid #999;padding:8px;background:#fafafa}
+nav ul{margin:0;padding:0;list-style:none}
+#tg{display:inline-block;width:22px;height:22px;vertical-align:middle;padding:0;border:1px solid #666;background:#ddd;transition:visibility 0s 50ms}
+#tg.off{visibility:hidden;transition:none}
+article{margin-left:260px;width:520px}
+article p{margin:0 0 20px}
+#lk{position:absolute;left:300px;top:35px;width:400px;height:40px;line-height:40px;background:#def}
+</style>
+<script>
+window.R = { tg: 0, lk: 0, hb: 0 };
+function bump(k) { R[k]++; document.title = 'R:' + JSON.stringify(R); }
+</script>
+<header id="hd"><button id="hb" onclick="bump('hb')">Menu</button></header>
+<main>
+<nav><ul><li><button id="tg" aria-label="Toggle History subsection" aria-expanded="false"></button> <a href="#ar">History</a><ul id="sub" hidden><li>One</li><li>Two</li></ul></li></ul></nav>
+<article id="ar"></article>
+<a id="lk" href="#">Link under the header</a>
+</main>
+<script>
+const ar = document.getElementById('ar');
+for (let i = 0; i < 40; i++) ar.insertAdjacentHTML('beforeend', '<p>Paragraph ' + i + ' of the article. It is long enough to scroll the page well past the table of contents.</p>');
+const tg = document.getElementById('tg');
+tg.addEventListener('click', () => { bump('tg'); const x = tg.getAttribute('aria-expanded') !== 'true'; tg.setAttribute('aria-expanded', String(x)); document.getElementById('sub').hidden = !x; });
+document.getElementById('lk').addEventListener('click', (e) => { e.preventDefault(); bump('lk'); });
+// 탭이 숨으면 목차가 다시 그려져 펼침 단추의 보이게 하는 전환이 다시 시작된다(위키백과의 목차처럼): 숨은 탭에서는 애니메이션 시계가 멈춰 그 전환이 숨김에 머문다
+document.addEventListener('visibilitychange', () => { if (document.hidden) { tg.classList.add('off'); void tg.offsetWidth; tg.classList.remove('off'); } });
+</script>

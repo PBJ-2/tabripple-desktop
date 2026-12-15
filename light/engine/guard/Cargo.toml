@@ -1,0 +1,31 @@
+# TabRipple's own code, licensed under the Apache License, Version 2.0 (see the LICENSE file at the repository root).
+# 다른 워크스페이스(에이전트)가 중개자를 통해 경로로 끌어 쓰므로 워크스페이스 상속 없이 버전을 적는다.
+[package]
+name = "tabripple-fetch-guard"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "TabRipple Light 부모 전용 가져오기 보호막: 주소 분류·검증한 주소로만 연결·프록시 경로·TLS·크기 제한 응답 읽기. DOM·V8·헬퍼를 모른다"
+
+[lib]
+name = "tabripple_fetch_guard"
+path = "src/lib.rs"
+
+[dependencies]
+http = "1"
+bytes = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["net", "time", "io-util", "rt", "sync", "macros"] }
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+flate2 = "1"
+brotli = { version = "9", default-features = false, features = ["std"] }
+ipnet = "2"
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

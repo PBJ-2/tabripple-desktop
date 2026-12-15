@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><title>smooth scroll</title>
+<!-- 문서 전체가 부드러운 스크롤(문서 사이트·부트스트랩 기본값): scrollTo가 애니메이션으로 움직이고, 그림이 그려지지 않는 숨은 탭에서는 나아가지 않는다. -->
+<style>html { scroll-behavior: smooth; } p { margin: 0; height: 40px; }</style>
+<body style="margin:0"><script>document.write(Array.from({ length: 300 }, (_, i) => '<p>row ' + i + '</p>').join(''));</script>

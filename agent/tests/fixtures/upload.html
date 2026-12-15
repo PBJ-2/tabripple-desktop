@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>Upload</title>
+<body style="margin:0;font:16px sans-serif">
+<h1>Upload</h1>
+<label for="multi">Pick many</label> <input id="multi" type="file" multiple accept=".txt,.csv"><br>
+<label for="one">Pick one</label> <input id="one" type="file"><br>
+<button id="pick" type="button" onclick="document.getElementById('hid').click()">Choose a file</button>
+<input id="hid" type="file" style="display:none">
+<label id="lab" for="hid2">Label picker</label><input id="hid2" type="file" multiple style="display:none">
+<button id="plain" type="button">Does nothing</button>
+<p id="out" role="status">none</p>
+<p id="body" role="status"></p>
+<script>
+for (const el of document.querySelectorAll('input[type=file]')) {
+  el.addEventListener('change', async () => {
+    document.getElementById('out').textContent = el.id + ':' + [...el.files].map(f => f.name).join(',');
+    document.getElementById('body').textContent = await el.files[0].text();
+  });
+}
+</script>

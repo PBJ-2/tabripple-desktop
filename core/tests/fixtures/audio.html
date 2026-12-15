@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>audio</title>
+<body style="margin:0"><p>web audio only</p>
+<script>
+  // <audio>·<video> 없이 Web Audio만 쓰는 페이지: 시험이 start()를 부르면 소리 나는 노드를 만든다
+  window.start = async () => {
+    const ctx = new AudioContext();
+    window.ctx = ctx;
+    const osc = ctx.createOscillator();
+    osc.connect(ctx.destination);
+    osc.start();
+    await ctx.resume();
+    return ctx.state;
+  };
+</script>

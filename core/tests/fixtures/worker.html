@@ -1,0 +1,21 @@
+<!doctype html><meta charset="utf-8"><title>worker</title>
+<body>dedicated, nested and shared workers
+<script>
+// 각 워커가 보낸 첫 메시지를 모은다(안 오면 항목이 없다). 시험이 `__r`을 읽는다.
+window.__r = {};
+function run(name, make) {
+  try {
+    const w = make();
+    const port = w.port || w;
+    port.onmessage = (e) => (window.__r[name] = e.data);
+    w.onerror = () => (window.__r[name] = 'error');
+    if (w.port) w.port.start();
+  } catch (x) {
+    window.__r[name] = 'throw ' + x;
+  }
+}
+const blob = (src) => URL.createObjectURL(new Blob([src]));
+run('dedicated', () => new Worker(blob('postMessage("dedicated")')));
+run('nested', () => new Worker(blob('const w = new Worker(URL.createObjectURL(new Blob(["postMessage(\'nested\')"]))); w.onmessage = (e) => postMessage(e.data);')));
+run('shared', () => new SharedWorker(blob('onconnect = (e) => e.ports[0].postMessage("shared");')));
+</script>

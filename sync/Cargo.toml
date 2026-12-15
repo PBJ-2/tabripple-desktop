@@ -1,0 +1,36 @@
+[package]
+name = "tabripple-sync"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[features]
+default = ["keychain"]
+keychain = ["dep:security-framework"]
+simulator = []
+
+[[bin]]
+name = "sync-sim"
+path = "src/bin/sync-sim.rs"
+required-features = ["simulator"]
+
+[dependencies]
+anyhow = "1"
+icu_normalizer = "2"
+base64 = "0.22"
+futures-util = "0.3"
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls", "query"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.11"
+tabripple-core = { path = "../core" }
+tabripple-sync-proto = { path = "../sync-proto" }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "net", "sync"] }
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-native-roots"] }
+uuid = { version = "1", features = ["v4"] }
+url = "2"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+security-framework = { version = "3", optional = true }

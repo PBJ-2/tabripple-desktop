@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Overlays</title>
+<style>body{margin:0;font:15px system-ui;background:#fff}canvas{position:absolute;width:200px;height:100px}
+#a{left:20px;top:20px}#b{left:260px;top:20px}#c{left:20px;top:160px}#d{left:260px;top:160px}#e{left:500px;top:20px}
+.fx{position:fixed}
+/* 누르기를 받지 않는(pointer-events: none) 떠 있는 막대가 #a 위에 그려진다: 맨 위를 묻는 길로는 보이지 않는다 */
+#bar{left:0;top:40px;width:240px;height:30px;background:#235;color:#fff;pointer-events:none;z-index:10}
+/* 토스트 자리처럼 화면 전체를 덮는 투명한 감싸개(pointer-events: none): 그리는 것은 오른쪽 아래의 토스트뿐이다 */
+#wrap{inset:0;pointer-events:none;z-index:20}#toast{position:absolute;right:8px;bottom:8px;width:120px;height:30px;background:#333}
+/* 투명도 0인 고정 덮개(누르기는 받는다): 그려지지 않는다 */
+#ghost{left:10px;top:150px;width:230px;height:120px;opacity:0;background:#f00;z-index:30}
+/* 뒤에 깔린 고정 배경(z-index 음수, 누르기를 받지 않는다) */
+#back{left:250px;top:150px;width:230px;height:120px;background:#eee;pointer-events:none;z-index:-1}
+/* 조상이 투명도 0인 누르기를 받지 않는 고정 막대 */
+#hid{opacity:0}#hidbar{left:490px;top:30px;width:220px;height:30px;background:#a42;pointer-events:none;z-index:10}</style></head>
+<body>
+<canvas id="a" width="200" height="100"></canvas><canvas id="b" width="200" height="100"></canvas>
+<canvas id="c" width="200" height="100"></canvas><canvas id="d" width="200" height="100"></canvas>
+<canvas id="e" width="200" height="100"></canvas>
+<div id="bar" class="fx">Toolbar</div>
+<div id="wrap" class="fx"><div id="toast"></div></div>
+<div id="ghost" class="fx"></div>
+<div id="back" class="fx"></div>
+<div id="hid"><div id="hidbar" class="fx"></div></div>
+<p style="margin-top:320px">Text below.</p>
+<script>
+for (const c of document.querySelectorAll('canvas')) { const x = c.getContext('2d'); x.fillStyle = '#7b4'; x.fillRect(0, 0, 200, 100); }
+</script></body></html>

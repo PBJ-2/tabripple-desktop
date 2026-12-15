@@ -1,0 +1,62 @@
+<!doctype html><meta charset="utf-8"><title>copy find</title>
+<!-- 이미지 복사본의 찾기가 살아 있는 페이지와 같은지 보는 페이지: 인라인 요소로 나뉜 낱말과 구절, 글자 사이를 띄운 글, 좁은 칸에서 줄이 바뀐 구절과 한글 낱말,
+     고정 머리글, 화면에서 숨긴 건너뛰기 링크(살아 있는 페이지의 찾기는 숨긴 글도 찾는다), 찾기가 끊어 읽는 곳(`<br>`, inline-block),
+     찾기가 읽지 않는 의사 요소의 글(링크 뒤의 절대 배치 표지, 앞에 붙인 이름표), 고를 수 없는 글(`user-select: none`),
+     첫 글자(`::first-letter`: 찾기가 읽는다. 띄운 첫 글자에서는 끊는다), 찾기가 끊는 요소(그림, 숨긴 그림, 스크립트, 글이 든 SVG, 단추, 입력 칸, 빈 블록,
+     `pre`의 줄바꿈, 표 칸, 플렉스 항목)와 끊지 않는 요소(글 없는 SVG, 캔버스, 빈 inline-block, 빈 절대 배치 상자),
+     한글·공백·라틴 글자·숫자가 섞여 글자 폭이 들쭉날쭉한 한 줄(`#mix`: 찾은 낱말의 칠이 그 낱말 위에 놓이는지),
+     글자 층의 사각형이 글자 상자와 같은지 보는 글(`.geo` 안의 `span`: 아랍 문자 구절과 아랍·영어가 섞인 줄, 이모지 연쇄, 결합 부호, 인도계·타이 문자, 아스트랄 글자,
+     3000개의 상자가 한 흐름으로 이어진 문단) -->
+<style>
+body{margin:0;padding:80px 40px 40px;font:16px sans-serif;min-height:1600px}
+header{position:fixed;left:0;top:0;right:0;height:48px;background:#fff;border-bottom:1px solid #ccc;font:20px sans-serif;padding:12px 40px;box-sizing:border-box}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+.narrow{width:110px}
+.ko{width:96px;font-size:16px}
+.ls{letter-spacing:6px}
+.ext::after{content:"\200B";position:absolute}
+.tag::before{content:"Label: "}
+.dc::first-letter{font-size:200%}
+.fl::first-letter{float:left;font-size:300%}
+</style>
+<a class="sr" href="#main">본문 바로가기</a>
+<header>Pinned Header Title</header>
+<main id="main">
+<p id="split">s<b>pli</b>t word and <a href="https://example.test/x">linked phrase</a> continues here</p>
+<p class="ls">spaced letters here</p>
+<p class="narrow">wrapped phrase across the narrow column of text</p>
+<p class="ko">한국어 문장이 좁은 칸에서 줄바꿈됩니다</p>
+<p>first line<br>second line</p>
+<p>alpha <span style="display:inline-block">beta</span> gamma</p>
+<p>interpreted or <a class="ext" href="https://example.test/jit">just-in-time</a> compiled</p>
+<p class="tag">tagged words</p>
+<p>before <span style="user-select:none">locked</span> after</p>
+<p>needle one</p>
+<div>needle <em>two</em></div>
+<p class="dc">Inline drop cap words</p>
+<p class="fl">The quick fox</p>
+<p>pic<img width="12" height="12" alt="">ture, pho<img hidden alt="">tos, scr<script>var x = 1</script>ipt, vec<svg width="10" height="10"></svg>tor,
+  dra<svg width="20" height="16"><text y="12">x</text></svg>wing, can<canvas width="8" height="8"></canvas>vas</p>
+<p>sp<span style="display:inline-block;width:8px;height:8px"></span>acer, ico<span style="position:absolute;width:8px;height:8px"></span>ned,
+  sub<button>Go</button>mit, in<input size="2">put</p>
+<div>sto<span style="display:block"></span>pped</div>
+<pre>line one
+line two</pre>
+<table><tr><td>cell</td><td>mate</td></tr></table>
+<div style="display:flex"><span>flex</span><span>box</span></div>
+<p id="mix">2026년 12월 10일 서울 날씨 예보: Illinois Weather Alerts 발표 www.example.test</p>
+<div class="geo" style="font:16px sans-serif">
+  <p><span>مرحبا بالعالم الجميل</span></p>
+  <p><span>Price list</span> <span>قائمة الأسعار</span> <span>for today</span></p>
+  <p><span>Love ❤️ it 👍🏽 and 👨‍👩‍👧 family</span></p>
+  <p><span>Cafe&#x301; nai&#x308;ve Ελληνικά</span></p>
+  <p><span>हिन्दी भाषा</span> <span>ภาษาไทย</span> <span>𝐁𝐨𝐥𝐝 𠜎𠜱</span></p>
+</div>
+<p id="long" class="geo" style="font:13px sans-serif"></p>
+</main>
+<script>
+  // 한 찾기 흐름으로 이어지는 3000개의 글자 상자(문법 색칠한 긴 코드처럼): 낱말마다 다른 글, 사이를 띄우거나 붙인다
+  const parts = [];
+  for (let i = 0; i < 3000; i++) parts.push(`<span>k${i}${'abcdefg'.slice(0, i % 7)}</span>${i % 3 ? ' ' : ''}`);
+  document.getElementById('long').innerHTML = parts.join('');
+</script>

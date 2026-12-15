@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>prefilled</title>
+<body style="margin:0"><p>a search results page: the site puts the query in the search box with its own script (the user never typed it)</p>
+<button id="b" style="width:120px;height:40px">filter</button>
+<input id="q" style="width:300px;height:30px" autocomplete="off">
+<!--split-->
+<script>
+// ?mb=N: 렌더러 메모리를 N MB 더 쓴다(메모리 측정 시험이 실제 페이지의 무게를 흉내 낸다)
+{ const m = Number(new URLSearchParams(location.search).get('mb')); if (m) { window.__hog = new Uint8Array(m << 20); for (let i = 0; i < __hog.length; i += 4096) __hog[i] = 1; } }
+// 사이트가 스크립트로 검색칸에 질의를 채운다(속성이 아니라 값이라 `defaultValue`와 다르다)
+document.addEventListener('DOMContentLoaded', () => { document.getElementById('q').value = new URLSearchParams(location.search).get('q') || 'weather'; });
+</script>

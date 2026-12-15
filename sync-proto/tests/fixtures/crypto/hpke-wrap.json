@@ -1,0 +1,41 @@
+{
+  "aeadId": 3,
+  "description": "Keyring wraps (design 4.3): HPKE base mode, kem 0x0020 DHKEM(X25519, HKDF-SHA256), kdf 0x0001 HKDF-SHA256, aead 0x0003 ChaCha20Poly1305, empty aad. info = UTF-8 \"tabripple/v2/wrap|\" + account + \"|\" + deviceId, or + \"|recovery\". sealed = enc(32) || ciphertext. ikmE is the RFC 9180 DeriveKeyPair input of the ephemeral key, for implementations that can seal deterministically (Rust); others only open. Opening with another wrap's info must fail. Hex except info/plaintext (UTF-8).",
+  "kdfId": 1,
+  "kemId": 32,
+  "wraps": [
+    {
+      "account": "acc_01J9ZK3Q7R",
+      "deviceId": "dev_mac_01",
+      "ikmE": "2a073a810e58a69969707b8219a1efcb7fa321f5575ad783f3fca501ed7511e8",
+      "info": "tabripple/v2/wrap|acc_01J9ZK3Q7R|dev_mac_01",
+      "plaintext": "{\"v\":1,\"account\":\"acc_01J9ZK3Q7R\",\"version\":1,\"idKey\":\"AAAA\",\"current\":1,\"epochs\":[{\"n\":1,\"key\":\"AAAA\"}],\"recoveryPub\":\"AAAA\",\"devices\":[{\"id\":\"dev_mac_01\",\"pub\":\"AAAA\",\"platform\":\"macos\",\"name\":\"사용자의 MacBook\",\"addedAt\":1800000000000}]}",
+      "recipient": "device",
+      "recipientPrivate": "471f3a3ab040f8e3def0449911ef26e618a4ccdd03174907c9e7710c0d0f3027",
+      "recipientPublic": "d373c09d03f237186f7269806b8e58ee7f6092a20acc64e17d262efc47160333",
+      "sealed": "39c69bcf2f9a252888629b94f8f748bd61aaf614014a27f2dc9511d50b8ee115ed9d679b9c81f64895b1c950bbd822a5277c241ae61321fb77c0a1d036663cbb736099cf336f5fc9616e047940247eadb2fb800413a4695e821caebcd5bc5899f706c9483b13508cf5d1413572512779ef85950df0d9d9969a81c28a25a00e11ae9135bae9aaf31c61c2d399ef3ee36ed7630a3ad8074f76545e6f5d5f9ef2e6a57873ec195ee8270afdd8e025615953495ae0031fdb3cd71e273bc53f79e2b12a21b8d0e478ed20b47b6585f83b9d250f0514461c68b1cd265a01d81af23cd0f4dbc7a38e8f51093be52f1488f68a394b71c225a1fae08e4f6b4569925fc9a3a7702a7d899a41e0b65e4c4ab675e0d3d7805d054ba2a84654adbfb9a37567f3f972f235"
+    },
+    {
+      "account": "acc_01J9ZK3Q7R",
+      "deviceId": "dev_ios_02",
+      "ikmE": "66030167d6eaee8b9fa7921ec1607fab50b8728417a6be8d594366e2aa752d70",
+      "info": "tabripple/v2/wrap|acc_01J9ZK3Q7R|dev_ios_02",
+      "plaintext": "x",
+      "recipient": "device",
+      "recipientPrivate": "471f3a3ab040f8e3def0449911ef26e618a4ccdd03174907c9e7710c0d0f3027",
+      "recipientPublic": "d373c09d03f237186f7269806b8e58ee7f6092a20acc64e17d262efc47160333",
+      "sealed": "9517889368e9dc5ec13eccfa1c047a90c521e993e34c7db52a5438382ea73d10127598d8082ff3e262cc6e6b135691a81d"
+    },
+    {
+      "account": "acc_01J9ZK3Q7R",
+      "ikmE": "35cea13cc67b7e0a0d6f65ee914e2916e503422ecf6afe896f43e05232d6ffc6",
+      "info": "tabripple/v2/wrap|acc_01J9ZK3Q7R|recovery",
+      "plaintext": "{\"v\":1,\"account\":\"acc_01J9ZK3Q7R\",\"version\":1,\"idKey\":\"AAAA\",\"current\":1,\"epochs\":[{\"n\":1,\"key\":\"AAAA\"}],\"recoveryPub\":\"AAAA\",\"devices\":[{\"id\":\"dev_mac_01\",\"pub\":\"AAAA\",\"platform\":\"macos\",\"name\":\"사용자의 MacBook\",\"addedAt\":1800000000000}]}",
+      "recipient": "recovery",
+      "recipientPrivate": "16055d0932dd6798a6a9a3fc2af303665542dc7c0ee927cec24dabe8e8ecc9a0",
+      "recipientPublic": "a1af7a3cd8b7833514bd1ac709d8e2c3c6b89030b9a9013b7dcc01eb82fb3247",
+      "recoveryKey": "439ca6b75fbe7b086f20e326b7009179",
+      "sealed": "1650e13ab71245c38df481102ea8c2b2e14813bbca8709ecf367ecbf8512f722d4e5383cfe068c2f4b9201bce415b2e2558e49a9bfbeb3cfe11215cdfc7fe2dd0c1be28a2c80122f67db7012d7acc74ce9880ee9a299a4d5a4adb99fce36647b1ade6109bf45b65627613481a238e5be6fecc443f3fb13f5fb7a95b930b2459df13ae855c939b513821d7c7784d7ed1bbba83adcc86467135ee26adc6338646dea20d55929ecfe5e069251b30e9827c48ab4ec8cb8fb15d312ef8163f3ad82a3dc6c51d8f010a9710c2af9c704ee8bec43d5bd043541c082c34e65ee529812535f79e04d3c9f4bbd6c32656c02803c1a91121124ebf327f8b8fbe05bbaf53908d9a05298767fe8107777e1eaa74a0fba8e7bfb1d8440d1df684803de91c356cbfde81cac"
+    }
+  ]
+}

@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>api page</title><body><h1>api page</h1><p id="out">loading</p>
+<script>
+// 문서를 불러올 때마다 API를 한 번 부른다(쇼핑 상품 페이지처럼). 시험은 서버가 받은 문서·API 요청 수를 센다
+fetch('api-ping?t=' + Date.now()).then((r) => { document.getElementById('out').textContent = 'api ' + r.status; }, () => {});
+</script>

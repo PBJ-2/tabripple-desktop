@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Orders</title><body><h1>a page that changes its title once, 33 s after it loads</h1>
+<script>
+  // ?t=<새 제목>(기본 "Orders - Console"). ?ws: 응답하지 않는 WebSocket을 연다(연결 중). ?sse: 응답하지 않는 EventSource. ?poll: 응답이 오지 않는 조회 요청(롱 폴링).
+  const q = new URLSearchParams(location.search);
+  if (q.has('ws')) window.ws = new WebSocket('ws://' + location.host + '/hang');
+  if (q.has('sse')) window.es = new EventSource('/hang');
+  // (컨트롤러가 붙기 전에 나간 요청은 네트워크 이벤트로 알 수 없으므로 붙은 뒤에 보낸다)
+  if (q.has('poll')) setTimeout(() => fetch('/hang?poll').catch(() => {}), 2500);
+  setTimeout(() => { document.title = q.get('t') || 'Orders - Console'; }, 33000);
+</script>

@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>Upload blob inner</title>
+<body style="margin:0;font:16px sans-serif"><p>Starting</p>
+<script>
+// 허용하지 않은 사이트의 프레임이 스스로 만든 blob 문서로 옮겨 간다: 주소는 blob:이지만 출처는 이 사이트다
+const doc = '<!doctype html><meta charset="utf-8"><title>Blob doc</title><body style="margin:0;font:16px sans-serif">'
+  + '<label for="bf">Blob file</label> <input id="bf" type="file"><p id="bo" role="status">none</p>'
+  + '<script>document.getElementById("bf").addEventListener("change", e => { document.getElementById("bo").textContent = "bf:" + [...e.target.files].map(f => f.name).join(","); });<\/script>';
+location.href = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+</script>

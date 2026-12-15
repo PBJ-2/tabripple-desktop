@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>Live</title><body><h1>unread counter (a chat that stays live)</h1>
+<script>
+// 숨겨져 있어도 안 읽은 수가 계속 바뀌는 메신저를 흉내 낸다. ?mb=N: 렌더러 메모리를 N MB 더 쓴다
+{ const m = Number(new URLSearchParams(location.search).get('mb')); if (m) { window.__hog = new Uint8Array(m << 20); for (let i = 0; i < __hog.length; i += 4096) __hog[i] = 1; } }
+let k = 0; setInterval(() => { k++; document.title = '(' + k + ') Live' }, 2000)
+</script>

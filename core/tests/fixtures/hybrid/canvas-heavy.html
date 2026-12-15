@@ -1,0 +1,8 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Canvas app</title>
+<style>body{margin:0;font:14px system-ui}header{height:40px;background:#111;color:#fff;display:flex;align-items:center;padding:0 12px}canvas{display:block}</style></head>
+<body><header>Whiteboard</header><canvas id="c" width="1200" height="640"></canvas>
+<script>
+const c = document.getElementById('c').getContext('2d');
+for (let i = 0; i < 300; i++) { c.fillStyle = 'hsl(' + (i * 37 % 360) + ',70%,60%)'; c.beginPath(); c.arc((i * 83) % 1200, (i * 47) % 640, 20 + i % 30, 0, 7); c.fill(); }
+</script></body></html>

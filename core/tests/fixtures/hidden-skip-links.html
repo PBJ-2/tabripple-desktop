@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>hidden skip links</title>
+<style>
+/* 위키백과의 건너뛰기 링크(.mw-jump-link)와 같은 숨김: 1px 상자에 잘라 넣어 글자가 한 자씩 줄을 바꾼다 */
+.jump:not(:focus) { display: block; position: absolute !important; clip: rect(1px, 1px, 1px, 1px); width: 1px; height: 1px; margin: -1px; border: 0; padding: 0; overflow: hidden }
+/* 흔한 sr-only 패턴(줄바꿈 막기 없음) */
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); border: 0 }
+body { margin: 8px; font: 16px/20px sans-serif }
+.narrow { width: 3em }
+/* 보이는 좁은 세로 칸: 글자(16px)보다 좁아 글자가 칸 밖으로 넘치지만 줄바꿈은 진짜(`<br>`)다 */
+.column { width: 6px }
+</style>
+<body>
+<a class="jump" href="#content">본문으로 이동</a>
+<a class="jump" href="#search">Jump to search</a>
+<h1 id="content">Visible heading</h1>
+<p><button>X<span class="sr-only">숨은 <b>설명</b> 글</span></button></p>
+<p class="narrow">alpha beta gamma</p>
+<div class="column">가<br>나<br>다</div>
+</body>

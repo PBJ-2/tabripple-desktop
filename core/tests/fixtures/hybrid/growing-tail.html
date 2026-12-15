@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Growing log</title>
+<style>body{margin:0;font:14px/20px monospace}.l{height:20px}#tail{height:0;animation:grow 200s linear forwards}@keyframes grow{to{height:200000px}}</style>
+<div id="log"></div>
+<div id="tail"></div>
+<script>
+// A build log far longer than a capture reaches that keeps growing at its end, as a running job's output or a chat does
+// (the box below the lines grows steadily, hidden or not).
+let h = '';
+for (let i = 0; i < 300; i++) h += '<div class="l">line ' + i + '</div>';
+document.getElementById('log').innerHTML = h;
+</script>

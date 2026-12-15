@@ -1,0 +1,22 @@
+# TabRipple's own code, licensed under the Apache License, Version 2.0 (see the LICENSE file at the repository root).
+# V8·Tokio·네트워크를 모른다: 문서 모델, html5ever 연결부, 선택자, 읽기용 추출만 담는다.
+[package]
+name = "tabripple-read-model"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "TabRipple Light 문서 모델: 세대 키 arena DOM, html5ever TreeSink 연결부, 선택자, 본문·링크·의미 구조 추출. V8·Tokio·네트워크를 모른다"
+
+[lib]
+name = "tabripple_read_model"
+path = "src/lib.rs"
+
+[dependencies]
+html5ever = "0.39"
+markup5ever = "0.39"
+selectors = "0.26"
+cssparser = "0.34"
+precomputed-hash = "0.1"
+encoding_rs = "0.8"
+url = "2"

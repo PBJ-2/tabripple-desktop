@@ -1,0 +1,15 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Long fixed and sticky page</title><style>
+* { box-sizing: border-box }
+body { margin: 0; font: 18px sans-serif; }
+header, nav, footer { left: 0; right: 0; height: 48px; z-index: 2; padding: 12px 24px; }
+header { position: fixed; top: 0; right: 180px; background: #f13426; }
+nav { position: sticky; top: 48px; background: #21ab64; }
+footer { position: fixed; bottom: 0; background: #2143ab; }
+a { color: white; }
+.intro { padding-top: 72px; height: 160px; }
+section { height: 2400px; padding: 160px 48px; }
+#first { background: #f4c349; } #middle { background: #70cfe1; } #last { background: #bd79cd; }
+.clipped { position: sticky; top: -42px; z-index: 4; width: 180px; height: 102px; margin: 0 0 -102px auto; }
+.clipped a { display: block; height: 42px; background: #8060df; }
+.clipped a + a { height: 60px; background: #c43877; }
+</style></head><body><aside style="position:sticky;top:-80px;height:140px;width:24px;margin:0 150px -140px auto;visibility:visible!important;background:#875"></aside><aside class="clipped"><a href="plain.html#upper">Upper strip</a><a href="plain.html#lower">Lower strip</a></aside><header><a href="plain.html#top">Header link</a></header><div class="intro">Introduction</div><nav>Section navigation</nav><section id="first">First section</section><section id="middle" class="g">Middle section</section><section id="last">Last section</section><footer><a href="plain.html#bottom">Contact link</a></footer></body></html>

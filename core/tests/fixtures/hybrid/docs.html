@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Docs - Getting started</title>
+<link rel="stylesheet" href="css/docs.css">
+</head><body><div id="app"></div><noscript>enable js</noscript>
+<script>
+// 스크립트가 지은 페이지(클라이언트 렌더링): 정제본은 빈 껍데기가 아니라 지금 DOM에서 나와야 한다
+const nav = ['Overview', 'Install', 'Config', 'Plugins', 'CLI', 'Recipes', 'FAQ', 'Changelog'].map((t, i) => '<a href="#s' + i + '" class="' + (i == 2 ? 'on' : '') + '">' + t + '</a>').join('');
+let body = '';
+for (let i = 0; i < 8; i++) {
+  body += '<h2 id="s' + i + '">Section ' + i + ' 설정 안내</h2><p>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. 한글 문단도 함께 섞여 있습니다. <a href="/ref/' + i + '">reference ' + i + '</a> and <code>inline.code()</code>.</p>' +
+    '<div class="codebox"><pre><span class="k">const</span> cfg = {<br>' + Array.from({ length: 30 }, (_, k) => '  <span class="s">"key' + k + '"</span>: ' + k + ',').join('<br>') + '<br>}</pre></div>' +
+    (i % 2 ? '<table><thead><tr><th>Option</th><th>Default</th><th>Notes</th></tr></thead><tbody>' + Array.from({ length: 5 }, (_, k) => '<tr><td>opt' + k + '</td><td>' + (k * 3) + '</td><td>notes for option ' + k + '</td></tr>').join('') + '</tbody></table>' : '<details open><summary>More details</summary><p>Open at freeze time.</p></details>') +
+    (i == 1 ? '<picture><source media="(min-width:900px)" srcset="img/poster.png"><img src="img/t1.png" alt="figure" width="480" height="200" style="object-fit:cover"></picture>' : '');
+}
+document.getElementById('app').innerHTML = '<header class="bar">Docs<span>v2.4</span></header><div class="cols"><nav>' + nav + '</nav><article>' + body + '</article></div>';
+const adopted = new CSSStyleSheet(); adopted.replaceSync('.k{color:#be185d}.s{color:#047857}'); document.adoptedStyleSheets = [adopted];
+document.querySelector('.codebox').scrollTop = 90;
+</script></body></html>

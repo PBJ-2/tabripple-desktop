@@ -1,0 +1,19 @@
+<!doctype html><meta charset="utf-8"><title>restore-form</title>
+<body style="margin:0"><p>a plain form: Chrome restores what was typed when the page is reopened by going back</p>
+<textarea id="t" style="width:300px;height:60px"></textarea>
+<!-- 숨은 선택 상자(아마존의 재생 속도 선택 상자처럼): 스크립트가 값을 맞춘다 -->
+<select id="hid" style="display:none"><option>0.5</option><option>1.00</option></select>
+<!-- 보이는 라벨이 없는 숨은 라디오: 스크립트가 맞춘다 -->
+<input id="hr" type="radio" style="display:none">
+<script>
+document.getElementById('hid').value = '1.00';
+document.getElementById('hr').checked = true;
+// 불러온 뒤에 끼워 넣고 값을 맞추는 보이는 선택 상자: 파서가 만든 필드가 아니라 복원 대상이 아니다
+addEventListener('load', () => setTimeout(() => {
+  const s = document.createElement('select');
+  s.id = 'late';
+  s.innerHTML = '<option>a</option><option>b</option>';
+  s.value = 'b';
+  document.body.append(s);
+}, 50));
+</script>

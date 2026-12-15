@@ -1,0 +1,27 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>cover replay</title>
+<style>html, body { margin: 0 } body { height: 3000px } .b { position: absolute; width: 240px; height: 70px; font-size: 22px; display: block }</style>
+<!-- 되살림 덮개 아래에서 다시 누르는 동안 사용자의 입력이 숨은 페이지에 닿지 않는지 보는 페이지(`k`: 시험마다 다른 표지).
+     `busy` 단추는 누르면 `busy=<ms>`만큼 페이지를 붙잡고, `nav=<주소>`가 있으면 그 주소로 간다. 단추·칸·틀이 받은 눌림은 `N`에 세고 `ref-beacon?c=<이름>-<k>`로도 알린다
+     (페이지가 바뀌어도 서버에 남는다). `blk`는 새 탭으로 여는 링크인데 처리기가 이 탭을 옮긴다. `tall`은 늦게 오는 긴 목적지로 가는 링크다 -->
+<script>
+const q = new URLSearchParams(location.search);
+const K = q.get('k') || '';
+window.N = {};
+const hit = (name) => { N[name] = (N[name] || 0) + 1; navigator.sendBeacon('/ref-beacon?c=' + name + '-' + K); };
+function busy(ms) { const end = performance.now() + ms; while (performance.now() < end) {} }
+</script>
+<body>
+<button id="busy" class="b" style="left:60px;top:100px" onclick="hit('busy'); busy(+(q.get('busy') || 0)); if (q.get('nav')) location.href = q.get('nav');">Busy</button>
+<button id="other" class="b" style="left:60px;top:200px" onclick="hit('other')">Other</button>
+<input id="f" class="b" style="left:60px;top:300px" autocomplete="off">
+<iframe id="fr" style="position:absolute;left:500px;top:100px;width:400px;height:300px;border:1px solid #888"></iframe>
+<a id="bl" class="b" href="/ref-target?c=blk" target="_blank" style="left:60px;top:420px">Blank</a>
+<a id="tall" class="b" href="/ref-target?slow=2500&tall=1&c=tall" style="left:60px;top:520px">Tall</a>
+<script>
+// 처리기를 속성(`onclick`)이 아니라 리스너로 단다: 동결 때 평범한 링크로 적힌다(속성이 있으면 단추로 적는다)
+document.getElementById('bl').addEventListener('click', (e) => { e.preventDefault(); location.href = '/ref-target?slow=1500&c=blnav'; });
+document.getElementById('fr').srcdoc ="<body style='margin:0;height:100%;background:#eee' onclick='parent.hit(\"frame\")'>frame</body>";
+</script>
+</body>

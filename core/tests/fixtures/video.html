@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>video</title>
+<body style="margin:0"><p>course video</p>
+<video id="v" playsinline style="display:block;width:320px;height:180px"></video>
+<script>
+  // play(src, o): 영상을 재생하고 0.6초 뒤 재생 중인지 돌려준다. clip.webm은 소리 트랙이 있는 30초 영상(소리는 무음), clip-silent.webm은 소리 트랙이 없다.
+  // o.muted: 음소거, o.volume: 볼륨, o.loop: 반복, o.small: 4x4px로 그린다, o.pauseAfter: 그만큼(ms) 재생한 뒤 보이는 채로 멈춘다(사용자가 멈춘 것처럼)
+  // o.pauseOnHide: 탭이 숨으면 페이지가 스스로 멈춘다('document': 문서의 visibilitychange 처리기, 'window': 창의 처리기, 'blur': 창의 blur 처리기)
+  // o.stopHide: 페이지가 숨기 알림의 전파를 멈춘다('document': 문서의 처리기에서, 'capture': 창의 캡처 단계에서)
+  window.play = async (src, o = {}) => {
+    const v = document.getElementById('v');
+    if (o.stopHide === 'document') document.addEventListener('visibilitychange', (e) => e.stopPropagation());
+    if (o.stopHide === 'capture') addEventListener('visibilitychange', (e) => e.stopPropagation(), true);
+    const stop = () => { if (document.hidden || o.pauseOnHide === 'blur') v.pause(); };
+    if (o.pauseOnHide === 'document') document.addEventListener('visibilitychange', stop);
+    if (o.pauseOnHide === 'window') addEventListener('visibilitychange', stop);
+    if (o.pauseOnHide === 'blur') addEventListener('blur', stop);
+    v.muted = !!o.muted;
+    if (typeof o.volume === 'number') v.volume = o.volume;
+    v.loop = !!o.loop;
+    if (o.small) { v.style.width = '4px'; v.style.height = '4px'; }
+    v.src = src;
+    await v.play();
+    await new Promise((r) => setTimeout(r, o.pauseAfter || 600));
+    if (o.pauseAfter) v.pause();
+    return v.currentTime > 0 && (o.pauseAfter ? v.paused : !v.paused);
+  };
+</script>

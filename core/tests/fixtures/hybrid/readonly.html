@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en" data-tr-sc="1,1"><head><meta charset="utf-8"><title>Read-only capture</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;color:#222}main{padding:24px}.row{margin:12px 0}</style>
+</head>
+<body><main>
+<h1>Settings</h1>
+<!-- 페이지가 스스로 단 표지(우리 표지와 같은 이름): 복사본 글에 담기지 않고, 살아 있는 문서에서도 떼지 않는다 -->
+<p class="row" data-tr-c="3" data-tr-src="https://evil.test/FORGED-src.png">Escapes: a &lt; b &amp; c&nbsp;d</p>
+<p class="row"><label>Name <input id="typed" value="old"></label> <label><input type="checkbox" id="cb" checked> Remember</label>
+<select id="size"><option value="s" selected>Small</option><option value="m">Medium</option></select></p>
+<p class="row"><textarea id="notes">first line</textarea></p>
+<svg width="40" height="40" id="pic"><defs><rect id="g" width="30" height="30" fill="#36c"/></defs><use xlink:href="#g" x="5" y="5"/></svg>
+<x-host id="host"></x-host>
+<template id="tpl"><img data-tr-src="https://evil.test/FORGED-tpl.png" alt=""></template>
+<script>if (1 < 2 && "</p>") { /* 날 글은 이스케이프하지 않는다 */ }</script>
+</main>
+<script>
+// 사용자가 바꾼 입력 칸(속성은 그대로 두고 값만 바뀐다)
+document.getElementById('typed').value = 'typed-now';
+document.getElementById('cb').checked = false;
+document.getElementById('size').value = 'm';
+// SVG 요소의 속성 이름은 대소문자를 가린다: 복사본을 다시 읽으면 소문자 data-tr-pt가 된다
+document.getElementById('pic').setAttribute('DATA-TR-PT', '0|0|9|9|0|1|0');
+// 문서와 그림자 루트의 adoptedStyleSheets
+const docSheet = new CSSStyleSheet();
+docSheet.replaceSync('.row{border-left:4px solid #393;padding-left:8px}');
+document.adoptedStyleSheets = [docSheet];
+const sr = document.getElementById('host').attachShadow({ mode: 'open' });
+sr.innerHTML = '<b class="in" data-tr-c="7">Shadow text</b>';
+const shadowSheet = new CSSStyleSheet();
+shadowSheet.replaceSync('.in{color:#a33;font-size:18px}');
+sr.adoptedStyleSheets = [shadowSheet];
+</script></body></html>

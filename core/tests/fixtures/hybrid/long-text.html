@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>Long article</title>
+<style>body{margin:0 auto;max-width:960px;font:16px/1.5 serif;padding:0 20px}</style>
+<main id="m"></main>
+<script>
+// A long article whose resize handler reads the layout, as sticky table-of-contents and header scripts do.
+// Every width the handler saw is kept in window.__widths.
+const words = 'alpha bravo charlie delta echo foxtrot golf hotel india juliet kilo lima mike november oscar papa quebec romeo sierra tango'.split(' ');
+let html = '';
+for (let i = 0; i < 3000; i++) { let s = ''; for (let j = 0; j < 80; j++) s += words[(i * 7 + j * 3) % 20] + (j % 9 ? ' ' : ', '); html += '<p>' + i + ' ' + s + '</p>'; }
+document.getElementById('m').innerHTML = html;
+window.__widths = [];
+addEventListener('resize', () => window.__widths.push([innerWidth, document.getElementById('m').getBoundingClientRect().width]));
+</script>

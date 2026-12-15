@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>script-set-fields</title>
+<body style="margin:0"><p>fields set by the page itself, never touched by a user</p>
+<!-- 위키백과의 글꼴 설정 라디오처럼: 스크립트가 checked를 맞춘다 -->
+<label><input id="r1" type="radio" name="g"> a</label><label><input id="r2" type="radio" name="g"> b</label>
+<!-- docs.python.org의 버전 선택 상자처럼: option에 selected 속성 없이 스크립트가 값을 맞춘다 -->
+<select id="ver"><option>3.13</option><option>3.14</option><option>3.15</option></select>
+<!-- reCAPTCHA가 채우는 숨은 응답 칸 -->
+<textarea id="tok" style="display:none"></textarea>
+<input id="late" style="width:200px">
+<script>
+document.getElementById('r2').checked = true;
+document.getElementById('ver').value = '3.15';
+document.getElementById('tok').value = 'token';
+document.addEventListener('DOMContentLoaded', () => { document.getElementById('late').value = 'filled by the page'; });
+// 아마존처럼 불러온 뒤에 끼워 넣고 값을 맞추는 숨은 선택 상자
+addEventListener('load', () => setTimeout(() => {
+  const s = document.createElement('select');
+  s.style.display = 'none';
+  s.innerHTML = '<option>0.5</option><option>1.00</option>';
+  s.value = '1.00';
+  document.body.append(s);
+}, 50));
+</script>

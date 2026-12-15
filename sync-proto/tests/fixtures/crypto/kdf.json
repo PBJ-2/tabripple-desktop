@@ -1,0 +1,52 @@
+{
+  "description": "HKDF-SHA256 derivations of design 4.3/4.5/4.6. Output 32 bytes. recordKey = HKDF(ikm=epochKey, no salt, info=\"tabripple/v2/record\"); keyringMacKey = info \"tabripple/v2/keyring-mac\"; pairKey = HKDF(ikm=S, no salt, info=\"tabripple/v2/pair\"); x25519Private = HKDF(ikm=16-byte recovery key (no check value), salt=\"tabripple/v2/recovery\" (UTF-8), info=\"x25519\"), used as raw X25519 scalar (clamped by X25519 itself); x25519Public = X25519(x25519Private, 9). Hex.",
+  "epochKeys": [
+    {
+      "epochKey": "c23de35fdbc300ca2f0a2a360a6e4466d437cf7269f2fe008f507a95ffe013bd",
+      "keyringMacKey": "5c7ce74552bc11e1b7d7c7aa0638f7496ff0f45321742a800118d231277e90df",
+      "recordKey": "7642da51d7b2de6b7e902d6c0e36412a1435ab6c064f44fa8a791615d4d41b6c"
+    },
+    {
+      "epochKey": "8422d3368a09f14dde767cc0d69326dcc42702048e842b5c76b64bc81f00f3d3",
+      "keyringMacKey": "28d78ddc4f9c185f9964798e1510194cbeaddb92712c78086ff65bd968ac10eb",
+      "recordKey": "863729f2f0b73b5e34cb52ad654c55a04e3ff5368f1a898191fe042109aba769"
+    },
+    {
+      "epochKey": "a8201d31b6f0d3f4fa311c0d51841cd0f78464fadadd62e792d8576d5488b254",
+      "keyringMacKey": "dbbbd8b8ff0006770afce8f633574f511c62538ef40696a1adf6ebd6d8a8fa57",
+      "recordKey": "3d3f2eb9422e571acb70d6f0328a66c2ffa1a1525997ff38bfde29b8e3710ede"
+    }
+  ],
+  "pairSecrets": [
+    {
+      "pairKey": "d417ef460b834d02ad0b87d18de5f519d5bc4524c85095de37114fce43a6b0df",
+      "secret": "164ae767bce453a99db7a9c3ec57ad9bab816e5412d5ff1b0bdbf35d22899290"
+    },
+    {
+      "pairKey": "ce0496d2f31d7787eefbaa22ba58b21fa48871de66d3277401318db8d816738a",
+      "secret": "515989acb586ab7f76e7ec6044b75d5db1f9ac1c82f1657d12549b685d0b161f"
+    }
+  ],
+  "recovery": [
+    {
+      "recoveryKey": "00000000000000000000000000000000",
+      "x25519Private": "1caaa1b7f2583685e1fdd5ad31dbf905248d3348e0a02a8ebcccdb92298b67c6",
+      "x25519Public": "db80ce3cb642ea9f43c25ad86964067908855ed5b66efa46faacb4537276d378"
+    },
+    {
+      "recoveryKey": "ffffffffffffffffffffffffffffffff",
+      "x25519Private": "e23c0c43aa231dd750f05b0ce64d24bb8ad458b77f75afd689ec2501edab2b7c",
+      "x25519Public": "07f3cd8968ae42a5384b528bcb66dd18a0d713e035e6c60bb3109a40831bd907"
+    },
+    {
+      "recoveryKey": "439ca6b75fbe7b086f20e326b7009179",
+      "x25519Private": "16055d0932dd6798a6a9a3fc2af303665542dc7c0ee927cec24dabe8e8ecc9a0",
+      "x25519Public": "a1af7a3cd8b7833514bd1ac709d8e2c3c6b89030b9a9013b7dcc01eb82fb3247"
+    },
+    {
+      "recoveryKey": "42f206b5e3896cb034b3180e6248c3dd",
+      "x25519Private": "d488ef219ba61c5783807a78ff95b940edfa8daa7cc2263c9673b762abbf3269",
+      "x25519Public": "2ba3a8885161142cc47c8629d7d2e304636157cd2ec6c130b8400ad56aa75866"
+    }
+  ]
+}

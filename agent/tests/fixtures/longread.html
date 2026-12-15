@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>Long read</title>
+<body style="margin:0;font:16px sans-serif">
+<div id="r"></div>
+<script>
+// 본문이 20만 바이트를 훌쩍 넘고(옛 한도), 링크가 300개인 페이지: 끝 표지가 읽히는지로 아무것도 조용히 잘리지 않았는지 본다
+const r = document.getElementById('r');
+for (let i = 1; i <= 3000; i++) {
+  const p = document.createElement('p');
+  p.textContent = 'Paragraph ' + i + ' ' + 'lorem ipsum dolor sit amet '.repeat(3);
+  r.append(p);
+}
+const end = document.createElement('p');
+end.textContent = 'END-MARKER';
+r.append(end);
+const nav = document.createElement('nav');
+for (let i = 1; i <= 300; i++) {
+  const a = document.createElement('a');
+  a.href = '/link/' + i;
+  a.textContent = 'Link number ' + i;
+  nav.append(a, document.createTextNode(' '));
+}
+document.body.prepend(nav);
+</script>

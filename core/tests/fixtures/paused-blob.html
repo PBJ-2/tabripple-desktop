@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>paused blob</title>
+<body style="margin:0"><p>blob video</p>
+<video id="v" muted style="width:200px;height:40px"></video>
+<script>
+  // tone.wav를 받아 blob: 주소로 재생한다(MSE 플레이어처럼 되살릴 때 같은 주소로 맞출 수 없는 미디어).
+  // start(t): t초까지 재생하고 멈춘다. 멈춘 시각은 크롬이 보내는 pause 이벤트가 알린다
+  window.start = async (t) => {
+    const blob = await (await fetch('tone.wav')).blob();
+    const v = document.getElementById('v');
+    v.src = URL.createObjectURL(blob);
+    await new Promise((r) => v.addEventListener('loadedmetadata', r, { once: true }));
+    v.currentTime = t;
+    await v.play();
+    v.pause();
+    return v.currentTime;
+  };
+</script>

@@ -1,0 +1,110 @@
+<!doctype html><meta charset="utf-8"><title>admin</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 관리자 페이지 모양: 고정 사이드바(안쪽 스크롤 메뉴), 고정 상단 줄, 가로로 넓은 표, 화면 세 배가 넘는 높이, 창 너비 근처의 반응형 경계(1400px) -->
+<style>
+  body { margin: 0; font: 14px/1.2 sans-serif; background: #fff; }
+  #side, .side { position: fixed; left: 0; top: 0; bottom: 0; width: 270px; overflow: auto; background: #1e293b; color: #fff; z-index: 3; }
+  #side a, .side a { display: block; height: 28px; line-height: 28px; padding: 0 12px; border-bottom: 1px solid #334155; }
+  #top { position: fixed; left: 270px; right: 0; top: 0; height: 48px; background: #0f766e; color: #fff; line-height: 48px; padding-left: 16px; z-index: 2; }
+  #main { margin-left: 270px; padding-top: 48px; }
+  #tools { height: 40px; background: #e2e8f0; line-height: 40px; padding-left: 16px; }
+  table { width: 1700px; border-collapse: collapse; table-layout: fixed; }
+  td { height: 29px; padding: 0 8px; border-bottom: 1px solid #cbd5e1; overflow: hidden; white-space: nowrap; }
+  tr:nth-child(3n) td { background: #f1f5f9; }
+  /* 창 너비(1280)에서는 이 규칙이 켜지지 않는다: 문서 너비로 배치를 새로 하면 켜져 행 높이와 열 너비가 달라진다 */
+  @media (min-width: 1400px) {
+    td { height: 47px; padding: 0 24px; font-size: 18px; }
+    #top { background: #b91c1c; }
+    table { width: 2400px; }
+  }
+</style>
+<div id="side"></div>
+<div id="top">top bar</div>
+<div id="main"><div id="tools">toolbar</div><table id="t"></table></div>
+<!-- 찍힌 타일이 문서의 어느 자리인지 가리는 붉은 표지(시험이 이미지에서 이 자리의 색을 본다) -->
+<div class="mk" style="position:absolute;left:420px;top:3100px;width:80px;height:40px;background:#f00"></div>
+<div class="mk" style="position:absolute;left:900px;top:4100px;width:80px;height:40px;background:#f00"></div>
+<div class="mk" style="position:absolute;left:1500px;top:9000px;width:80px;height:40px;background:#f00"></div>
+<div class="mk" style="position:absolute;left:300px;top:14100px;width:80px;height:40px;background:#f00"></div>
+<script>
+  var s = '', t = '';
+  for (var i = 0; i < 200; i++) s += '<a>menu ' + i + '</a>';
+  var side = document.getElementById('side');
+  side.innerHTML = s;
+  for (var r = 0; r < 500; r++) {
+    t += '<tr><td>row ' + r + '</td><td>name ' + r + '</td><td>value ' + (r * 7) + '</td><td>col4</td><td>col5</td><td>col6</td><td>col7</td><td>col8</td></tr>';
+  }
+  document.getElementById('t').innerHTML = t;
+  // 시험별 변형(주소의 질의). 기본(질의 없음)은 위 모양 그대로다
+  var q = new URLSearchParams(location.search);
+  // `clip`: 높이 60px인 overflow:hidden 상자 안의 스크롤 상자(700px). 표 위에 걸쳐 있지만 보이는 것은 60px뿐이다
+  if (q.has('clip')) {
+    var box = document.createElement('div');
+    box.style.cssText = 'position:absolute;left:600px;top:1700px;width:600px;height:60px;overflow:hidden;background:#fde68a';
+    box.innerHTML = '<div id="clipped" style="height:700px;overflow:auto"><div style="height:1400px">clipped pane</div></div>';
+    document.body.appendChild(box);
+  }
+  // `btn`: 메뉴 항목이 단추다(높이 29px). 누른 항목의 글자를 `window.clicked`에 적는다. `busy=N`: 누르면 N ms 동안 페이지를 붙잡는다(무거운 처리기)
+  if (q.has('btn')) {
+    var b = '', busy = +q.get('busy') || 0;
+    for (var i = 0; i < 200; i++) b += '<button style="display:block;width:100%;height:29px;box-sizing:border-box;margin:0;border:0;border-bottom:1px solid #334155;background:none;color:#fff;text-align:left;padding:0 12px;font:inherit">menu ' + i + '</button>';
+    side.innerHTML = b;
+    side.addEventListener('click', function (e) {
+      window.clicked = (window.clicked || []).concat(e.target.textContent);
+      for (var t0 = Date.now(); Date.now() - t0 < busy;);
+    });
+  }
+  // `active`: 불러오기를 마치면 사이트가 메뉴를 "지금 항목"(1000)으로 스스로 옮긴다
+  if (q.has('active')) addEventListener('load', function () { side.scrollTop = 1000; });
+  // `late=N`: 메뉴가 문서를 다 불러오고 N ms 뒤에야 그려진다
+  if (q.has('late')) {
+    side.remove();
+    addEventListener('load', function () { setTimeout(function () { document.body.insertBefore(side, document.body.firstChild); }, +q.get('late')); });
+  }
+  // `more=N`: 두 번째로 불러온 때부터(되살린 페이지) 메뉴에 앞쪽 몇 개만 있고(400px 남짓까지만 내릴 수 있다) 나머지는 문서를 다 불러오고 N ms 뒤에 붙는다
+  if (q.has('more')) {
+    if (localStorage.getItem('admin-more')) {
+      var rest = [].slice.call(side.children, Math.ceil((side.clientHeight + 400) / 29));
+      rest.forEach(function (a) { a.remove(); });
+      addEventListener('load', function () { setTimeout(function () { rest.forEach(function (a) { side.appendChild(a); }); }, +q.get('more')); });
+    }
+    localStorage.setItem('admin-more', '1');
+  }
+  // `newmsg`: 두 번째로 불러온 때부터(되살린 페이지) 메뉴 맨 위에 새 항목이 하나 붙어 있다(메일함에 새 편지가 온 것처럼 메뉴의 첫 글자가 달라진다)
+  if (q.has('newmsg')) {
+    if (localStorage.getItem('admin-newmsg')) {
+      var nm = document.createElement('a');
+      nm.textContent = 'new message';
+      side.insertBefore(nm, side.firstChild);
+    }
+    localStorage.setItem('admin-newmsg', '1');
+  }
+  // `wide`: 메뉴가 화면의 1/4보다 넓다(되살릴 때 맞추는 "안쪽 스크롤 요소" `inner`로도 적힌다)
+  if (q.has('wide')) side.style.width = '700px';
+  // `noid`: 메뉴에 id가 없다(동결 때 적는 선택자가 구조 경로 `div:nth-of-type(1)`이 된다)
+  if (q.has('noid')) { side.removeAttribute('id'); side.className = 'side'; }
+  // `twin`: 두 번째로 불러온 때부터(되살린 페이지) 메뉴 앞에 메뉴와 똑같은 패널(같은 글자·같은 크기, 오른쪽에 붙는다)이 끼어 같은 구조 경로가 그 패널을 가리킨다
+  if (q.has('twin')) {
+    if (localStorage.getItem('admin-twin')) {
+      var tw = side.cloneNode(true);
+      tw.removeAttribute('id');
+      tw.classList.add('twin');
+      tw.style.left = 'auto';
+      tw.style.right = '0';
+      document.body.insertBefore(tw, side);
+    }
+    localStorage.setItem('admin-twin', '1');
+  }
+  // `decoy`: 두 번째로 불러온 때부터(되살린 페이지) 메뉴 앞에 다른 스크롤 상자가 끼어 같은 구조 경로가 그 상자를 가리킨다
+  if (q.has('decoy')) {
+    if (localStorage.getItem('admin-loaded')) {
+      var d = document.createElement('div');
+      d.style.cssText = 'position:fixed;right:0;top:100px;width:200px;height:300px;overflow:auto;background:#eee;z-index:4';
+      d.innerHTML = '<div style="height:1000px">another scroll box</div>';
+      d.className = 'decoy';
+      document.body.insertBefore(d, side);
+    }
+    localStorage.setItem('admin-loaded', '1');
+  }
+</script>
+<!--split-->

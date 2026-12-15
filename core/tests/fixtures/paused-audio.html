@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>paused audio</title>
+<body style="margin:0"><p>plain http audio</p>
+<audio id="a" src="tone.wav" preload="auto" muted></audio>
+<script>
+  // 일반 HTTP 주소(같은 주소로 다시 받을 수 있다)의 오디오: start(t)가 t초까지 재생하고 멈춘다. 되살릴 때 그 위치로 돌아와야 한다
+  window.start = async (t) => {
+    const a = document.getElementById('a');
+    if (a.readyState < 1) await new Promise((r) => a.addEventListener('loadedmetadata', r, { once: true }));
+    a.currentTime = t;
+    await a.play();
+    a.pause();
+    return a.currentTime;
+  };
+</script>

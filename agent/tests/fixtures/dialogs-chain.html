@@ -1,0 +1,4 @@
+<!doctype html><meta charset="utf-8"><title>Dialog chain</title>
+<body style="margin:0;font:16px sans-serif">
+<button id="two" onclick="alert('first'); setTimeout(() => { alert('second'); document.getElementById('out').textContent = 'both done'; }, 0)">Show two alerts</button>
+<p id="out" role="status">idle</p>

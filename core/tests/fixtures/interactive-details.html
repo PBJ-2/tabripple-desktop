@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Details</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;color:#222}main{padding:24px}details{margin:16px 0;padding:8px;border:1px solid #ccc;width:420px}summary{cursor:pointer;padding:4px}</style>
+</head>
+<body><main>
+<h1>Disclosures</h1>
+<!-- 요약 줄에 처리기가 있다: 누르면 되살려 그 요약 줄을 다시 누른다 -->
+<details id="hdet"><summary id="hsum" onclick="window.__hs = (window.__hs || 0) + 1">Summary with a handler</summary><p>Opened by the summary.</p></details>
+<!-- 닫혀 있어 동결 때 적지 못한 단추가 안에 있다: 요약 줄을 누르면 되살려 펼친다(복사본에서 펼쳐 그 단추를 누르면 눌림을 잃는다) -->
+<details id="cdet"><summary id="csum">Code sample</summary><pre>let x = 1;</pre><button id="copy" onclick="window.__copied = 1">Copy code</button></details>
+<!-- 요약 줄 안의 처리기가 있는 것(동결 때 적은 컨트롤): 그것을 누른 것이다 -->
+<details id="sdet"><summary id="ssum">Toggle <b id="sx" onclick="event.preventDefault(); window.__sx = (window.__sx || 0) + 1">[x]</b></summary><p>Hidden.</p></details>
+<!-- 안쪽 스크롤 칸에 가려 동결 때 적지 못한 요약 줄(안에 단추가 있다): 복사본에서 칸을 스크롤해 누르면 복사본은 펼치지 않고, 되살린 페이지에서 그 요약 줄을 찾아 누른다 -->
+<div id="pane" style="width:460px;height:60px;overflow:auto;border:1px solid #ccc"><div style="height:200px">Scroll down in this box.</div><details id="qdet"><summary id="qsum">Clipped summary</summary><button id="qbtn" onclick="window.__q = 1">Act</button></details></div>
+<!-- 글과 링크만 있다: 복사본 안에서 펼친다 -->
+<details id="pdet"><summary id="psum">Plain</summary><p>Plain text and <a href="https://example.invalid/">a link</a>.</p></details>
+<p>Static text below.</p>
+</main></body></html>

@@ -1,0 +1,94 @@
+<!doctype html><meta charset="utf-8"><title>copy pick</title>
+<!-- 상자 안의 자리가 중요한 컨트롤들. 카드 전체가 눌리는 단추이고 그 가운데에 '담기' 단추가, 오른쪽 위에 손가락 커서가 다시 시작되는 '찜' 상자가 있다(눌림을 카드로 올리지 않는다).
+     그 아래에 여러 개를 고르는 목록 상자(넷째 항목의 글은 200자가 넘는다)와 파일 고르기 칸이 있다.
+     오른쪽에 화면에 고정된 도구 단추 "Save"(`#sv`)가 있다: `?saved=1`이면 다시 연 문서(되살린 문서)에서 그 단추가 "Remove from saved"(눌린 상태)로 바뀐다.
+     그 오른쪽에 "Notifications (3)" 단추(`#nt`)가 있다: `?nt=1`이면 되살린 문서에서 "Notifications (4)"가 된다(알림 수만 바뀐다).
+     그 아래에 `for`로 이은 라벨 "Find"와 검색 칸(`#lq`)이 있다: 칸을 누를 때마다 제안 목록을 열고 닫는다(눌린 수 `lq`).
+     그 아래에 여행 카드(`#rc`, 카드 전체가 단추)가 있다: 제목 "Seoul trip"과 "Remove"가 있고, 카드 한 처리기가 "Remove"를 눌렀는지 보고 나눈다(`rc`·`rm`).
+     `?lay=title`이면 되살린 문서에서 제목과 "Remove"가 자리를 바꾸고, `?lay=corner`이면 "Remove"가 카드의 오른쪽 아래 빈 곳으로 간다.
+     파일 고르기 칸 아래에 항목 여섯에 네 줄을 보이는 목록 상자(`#lb2`, 고른 것 `picked2`)가 있다: `?ord=1`이면 되살린 문서에서 항목 차례가 바뀌어
+     셋째 줄에 있던 Charlie가 상자 밖(여섯째)으로 밀리고 그 줄에 Foxtrot이 온다.
+     오른쪽 위에 폭 300px의 "Settings" 단추(`#st`, 이름은 왼쪽에 붙은 블록 상자라 오른쪽은 글자 없는 빈 곳)와 아이콘(svg)과 "Share"를 단 단추(`#ic`)가 있다 -->
+<style>
+body{margin:0;font:16px sans-serif}
+#card{position:absolute;left:40px;top:40px;width:300px;height:120px;background:#eef;cursor:pointer}
+#buy{position:absolute;left:110px;top:45px;width:80px;height:30px;font:14px sans-serif}
+#favwrap{position:absolute;left:250px;top:5px;width:40px;height:40px;cursor:default}
+#fav{margin:5px;width:30px;height:30px;background:#fcc;cursor:pointer}
+#lb,#lb2{position:absolute;left:40px;top:200px;width:200px;font:16px sans-serif}
+#lb2{top:460px}
+#fi{position:absolute;left:40px;top:360px;width:250px;height:30px}
+#sv{position:fixed;left:400px;top:200px;width:120px;height:36px;font:16px sans-serif}
+#nt{position:absolute;left:600px;top:200px;width:200px;height:36px;font:16px sans-serif}
+#lql{position:absolute;left:600px;top:300px;font:20px sans-serif}
+#lq{position:absolute;left:660px;top:295px;width:200px;height:30px;box-sizing:border-box;font:16px sans-serif}
+#rc{position:absolute;left:600px;top:400px;width:300px;height:100px;background:#efe;cursor:pointer}
+#rc span{position:absolute;font:18px sans-serif}
+.a1{left:20px;top:15px}
+.a2{left:150px;top:60px}
+.a3{left:230px;top:70px}
+#st{position:absolute;left:940px;top:40px;width:300px;height:40px;border:0;padding:0 10px;font:16px sans-serif}
+#st span{display:block;text-align:left}
+#ic{position:absolute;left:940px;top:120px;width:160px;height:40px;border:0;padding:0 0 0 10px;display:flex;align-items:center;font:16px sans-serif}
+#ic span{margin-left:10px}
+</style>
+<div id="card" role="button" aria-label="Open the item">
+  <button id="buy" type="button">Add</button>
+  <div id="favwrap"><div id="fav" title="Save"></div></div>
+</div>
+<select id="lb" multiple size="4"><option>Alpha</option><option>Bravo</option><option>Charlie</option><option>Delta long option text that keeps going long option text that keeps going long option text that keeps going long option text that keeps going long option text that keeps going long option text that keeps going long option text that keeps going</option></select>
+<input id="fi" type="file">
+<select id="lb2" multiple size="4"><option>Alpha</option><option>Bravo</option><option>Charlie</option><option>Delta</option><option>Echo</option><option>Foxtrot</option></select>
+<button id="sv" type="button" aria-label="Save" aria-pressed="false">&#9734;</button>
+<label id="lql" for="lq">Find</label><input id="lq" type="text" autocomplete="off">
+<div id="rc" role="button" aria-label="Trip to Seoul"><span class="ttl a1">Seoul trip</span><span class="rm a2">Remove</span></div>
+<button id="nt" type="button">Notifications (3)</button>
+<button id="st" type="button"><span>Settings</span></button>
+<button id="ic" type="button"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M2 2h16v16H2z" fill="#36c"/></svg><span>Share</span></button>
+<script>
+window.R = { card: 0, buy: 0, fav: 0, change: 0, picked: '', sv: 0, lq: 0, rc: 0, rm: 0, st: 0, ic: 0 };
+document.getElementById('st').addEventListener('click', () => R.st++);
+R.nt = 0;
+document.getElementById('nt').addEventListener('click', () => R.nt++);
+if (/[?&]nt=1/.test(location.search)) {
+  if (sessionStorage.getItem('ntseen')) document.getElementById('nt').textContent = 'Notifications (4)';
+  sessionStorage.setItem('ntseen', '1');
+}
+document.getElementById('ic').addEventListener('click', () => R.ic++);
+document.getElementById('rc').addEventListener('click', (e) => { if (e.target.closest('.rm')) R.rm++; else R.rc++; });
+{
+  const lay = (location.search.match(/[?&]lay=(\w+)/) || [])[1];
+  if (lay) {
+    if (sessionStorage.getItem('layseen')) {
+      const ttl = document.querySelector('#rc .ttl'), rm = document.querySelector('#rc .rm');
+      if (lay === 'title') { ttl.className = 'ttl a2'; rm.className = 'rm a1'; }
+      if (lay === 'corner') rm.className = 'rm a3';
+    }
+    sessionStorage.setItem('layseen', '1');
+  }
+}
+document.getElementById('lq').addEventListener('click', () => R.lq++);
+document.getElementById('sv').addEventListener('click', () => R.sv++);
+if (/[?&]saved=1/.test(location.search)) {
+  if (sessionStorage.getItem('pickseen')) {
+    const sv = document.getElementById('sv');
+    sv.setAttribute('aria-label', 'Remove from saved');
+    sv.setAttribute('aria-pressed', 'true');
+    sv.innerHTML = '&#9733;';
+  }
+  sessionStorage.setItem('pickseen', '1');
+}
+document.getElementById('card').addEventListener('click', () => R.card++);
+document.getElementById('buy').addEventListener('click', (e) => { e.stopPropagation(); R.buy++; });
+document.getElementById('fav').addEventListener('click', (e) => { e.stopPropagation(); R.fav++; });
+const lb = document.getElementById('lb');
+lb.addEventListener('change', () => { R.change++; R.picked = [...lb.selectedOptions].map((o) => o.text).join(','); });
+const lb2 = document.getElementById('lb2');
+R.picked2 = '';
+lb2.addEventListener('change', () => { R.picked2 = [...lb2.selectedOptions].map((o) => o.text).join(','); });
+if (/[?&]ord=1/.test(location.search)) {
+  if (sessionStorage.getItem('ordseen')) for (const t of ['Alpha', 'Bravo', 'Charlie']) lb2.append([...lb2.options].find((o) => o.text === t));
+  sessionStorage.setItem('ordseen', '1');
+}
+</script>
+<div style="height:1200px"></div>

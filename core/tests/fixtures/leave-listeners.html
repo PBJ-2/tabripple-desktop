@@ -1,0 +1,20 @@
+<!doctype html><meta charset="utf-8"><title>leave listeners</title>
+<body style="margin:0"><p style="font:24px sans-serif;height:300px">page with beforeunload listeners that usually do not ask</p>
+<div id="ed" contenteditable style="font:20px sans-serif;width:600px;height:80px;border:1px solid #888"></div>
+<script>
+  // 실제 사이트처럼 beforeunload 처리기를 늘 걸어 두지만 떠나기를 묻는 것은 정해진 때뿐이다.
+  // - 분석 도구(Datadog RUM 같은): 떠날 때 기록만 남기고 묻지 않는다.
+  // - 웹메일(jQuery 처리기): 글을 쓰는 중(`composing`)일 때만 묻는다.
+  // 문서가 그대로인지 보려고 불러올 때 표지(`doc`)를 정하고, 처리기가 불린 횟수(`runs`)와 떠나는 일이 시작됐는지(`pagehide`) 센다.
+  // 메신저의 입력란처럼 Enter를 치면 쓴 글을 보내고 입력란을 비운다(`sent`).
+  window.__doc = Math.random().toString(36).slice(2);
+  window.__runs = 0;
+  window.__pagehide = 0;
+  window.__sent = 0;
+  window.composing = false;
+  addEventListener('beforeunload', () => { window.__runs++; });
+  addEventListener('beforeunload', (e) => { if (window.composing) { e.preventDefault(); e.returnValue = ''; } });
+  addEventListener('pagehide', () => { window.__pagehide++; });
+  const ed = document.getElementById('ed');
+  ed.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); if (ed.textContent.trim() !== '') window.__sent++; ed.textContent = ''; } });
+</script>

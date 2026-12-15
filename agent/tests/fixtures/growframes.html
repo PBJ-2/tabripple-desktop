@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Grow frames</title>
+<body style="margin:0;font:16px sans-serif"><p>Outer grow text</p>
+<iframe id="alpha" style="display:block;width:500px;height:60px;visibility:hidden" srcdoc="<p>ALPHA-LATE text</p>"></iframe>
+<iframe id="bravo" style="display:block;width:500px;height:120px"></iframe>
+<script>
+// 둘째 iframe 글: 자리마다 다른 글자(이어 읽은 글이 어디서 시작하는지 알 수 있게)
+let s = 'BRAVO-START ';
+for (let i = 0; i < 300; i++) s += 'b' + String(i).padStart(3, '0') + ' ';
+document.getElementById('bravo').srcdoc = '<p>' + s + 'BRAVO-END</p>';
+// 트리에서 앞선 첫 iframe이 나중에 보이게 된다(처음에 읽지 못한 프레임이 나중에 읽히는 것과 같다)
+setTimeout(() => { document.getElementById('alpha').style.visibility = 'visible'; }, 2500);
+</script>

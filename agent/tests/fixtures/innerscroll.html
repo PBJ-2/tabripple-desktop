@@ -1,0 +1,5 @@
+<!doctype html><meta charset="utf-8"><title>Inner scroll</title>
+<!-- 앱 화면처럼 문서는 고정하고 안쪽 영역이 스크롤한다(Google Cloud 콘솔 등): 창의 스크롤 자리는 늘 0이다 -->
+<style>html, body { height: 100%; margin: 0; overflow: hidden; font: 16px sans-serif; } #side { position: fixed; left: 0; top: 0; width: 120px; height: 100%; }
+#main { position: absolute; left: 120px; right: 0; top: 0; bottom: 0; overflow-y: auto; }</style>
+<body><nav id="side">Menu</nav><main id="main"><h1>Top heading</h1><div style="height:6000px">spacer</div><p id="end">The end marker</p></main></body>

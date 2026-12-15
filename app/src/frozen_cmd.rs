@@ -1,0 +1,317 @@
+//! 동결 탭에 내린 크롬 명령 가운데 동결 화면이 아니라 진짜 페이지에 해야 하는 것: 새로고침, "이 탭 북마크", 확대·축소(Cmd +/-/0).
+//! 동결 화면은 `tabripple://frozen/…` 주소와 원래 제목(옛 버전은 "⏸ " 표지를 붙였다)을 가진 정지 화면이다. 새로고침하면 같은 정지 화면이 다시 뜨고,
+//! 북마크하면 그 내부 주소와 제목이 저장된다. 크롬의 명령을 가로채 탭을 먼저 되살린 뒤에 명령을 이어 한다.
+//! 확대는 호스트별이라 복사본에서 확대하면 사이트가 아니라 복사본 호스트(같은 확대 단계의 복사본 모두, `copy_zoom.rs`)의 배율이 바뀌고
+//! 되살리면 사이트는 원래 배율로 돌아온다. 그래서 크롬에서 그 페이지를 확대했을 때처럼 되살린 사이트를 확대한다(사용자가 고른 사이트 배율 변경이다).
+//! 다시 하는 명령은 되살린 그 탭에만 건다(`replay_for`): 되살리는 사이 사용자가 같은 창의 다른 탭을 골라도 그 탭은 건드리지 않는다.
+use crate::engine::{controller, spawn};
+use crate::handler::Handler;
+use cef::*;
+use std::collections::HashSet;
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant};
+
+/// 되살린 뒤 진짜 페이지가 뜨기를 기다려 주는 시간. 넘기면 그냥 명령을 이어 한다(북마크가 영영 안 되는 일이 없게).
+const LOAD_PATIENCE: Duration = Duration::from_secs(15);
+
+/// 우리가 다시 실행하는 명령(가로채지 않고 통과시킨다)의 (브라우저 번호, 명령).
+fn replaying() -> &'static Mutex<HashSet<(i32, i32)>> {
+    static SET: OnceLock<Mutex<HashSet<(i32, i32)>>> = OnceLock::new();
+    SET.get_or_init(Default::default)
+}
+
+/// 되살린 뒤 같은 명령을 다시 실행해야 하는가. 일반 새로고침은 되살리는 것이 곧 새로고침이다(진짜 페이지를 새로 불러온다).
+/// 캐시를 건너뛰는 새로고침(Cmd+Shift+R)과 캐시를 비우는 새로고침은 되살리는 불러오기가 캐시를 그대로 쓰므로 되살린 페이지에 다시 해야 한다.
+/// 북마크는 되살려 진짜 주소와 제목이 생긴 뒤에 해야 한다.
+fn replays_after_revive(command: i32) -> bool {
+    command != sys::IDC_RELOAD && (is_reload(command) || command == sys::IDC_BOOKMARK_THIS_TAB || is_zoom(command))
+}
+
+/// 이 명령이 확대·축소·실제 크기인가. 되살린 사이트에 다시 한다. 되살리지 못해 탭이 아직 복사본이면 하지 않는다(복사본 호스트의 배율을 바꾸게 된다).
+fn is_zoom(command: i32) -> bool {
+    command == sys::IDC_ZOOM_PLUS || command == sys::IDC_ZOOM_MINUS || command == sys::IDC_ZOOM_NORMAL
+}
+
+/// 되살린 탭에 명령을 다시 하는 방법. 크롬 명령(`execute_chrome_command`)은 탭이 아니라 창에 내려 그 창의 **지금 고른 탭**에 걸리므로
+/// (CEF의 `ExecuteChromeCommand`는 `chrome::ExecuteCommandWithDisposition(창, …)`이고 확대·새로고침·북마크는 그 창의 활성 탭에 한다),
+/// 되살리는 사이에 사용자가 같은 창의 다른 탭을 골랐으면 그 탭이 확대·새로고침·북마크된다. 그래서 탭을 집어 할 수 있는 것은 그 탭의 브라우저에 직접 한다.
+#[derive(Debug, PartialEq)]
+enum Replay {
+    /// 그 탭의 확대·축소·실제 크기(`CefBrowserHost::Zoom`: 크롬의 `chrome::Zoom`과 같은 `PageZoom::Zoom`을 그 탭의 WebContents에 한다).
+    Zoom(ZoomCommand),
+    /// 그 탭을 캐시를 건너뛰고 새로고침한다(`CefBrowser::ReloadIgnoreCache`).
+    ReloadIgnoringCache,
+    /// 크롬 명령으로 한다(그 탭이 창에서 고른 탭일 때만: 북마크, 캐시 비우기).
+    Chrome,
+}
+
+/// 되살린 탭(`selected`: 그 창에서 지금 고른 탭인가)에 `command`를 다시 하는 방법. None이면 하지 않는다:
+/// 북마크는 고른 탭에만 걸리므로 다른 탭을 골랐으면 버린다(다른 탭을 북마크하지 않는다). 캐시를 비우는 새로고침은 고른 탭이 아니면
+/// 캐시를 비우지 않고 그 탭만 캐시를 건너뛰고 새로고침한다.
+fn replay_for(command: i32, selected: bool) -> Option<Replay> {
+    match command {
+        c if c == sys::IDC_ZOOM_PLUS => Some(Replay::Zoom(ZoomCommand::IN)),
+        c if c == sys::IDC_ZOOM_MINUS => Some(Replay::Zoom(ZoomCommand::OUT)),
+        c if c == sys::IDC_ZOOM_NORMAL => Some(Replay::Zoom(ZoomCommand::RESET)),
+        c if c == sys::IDC_RELOAD_BYPASSING_CACHE => Some(Replay::ReloadIgnoringCache),
+        c if c == sys::IDC_RELOAD_CLEARING_CACHE => Some(if selected { Replay::Chrome } else { Replay::ReloadIgnoringCache }),
+        _ => selected.then_some(Replay::Chrome),
+    }
+}
+
+/// 이 브라우저(탭)가 지금 동결 화면이면 그 탭의 대상 id.
+fn frozen_target(browser: &Browser) -> Option<String> {
+    let target = Handler::instance()?.lock().ok()?.target_of(browser.identifier())?;
+    controller()?.list_tabs().into_iter().find(|t| t.id == target && t.frozen).map(|t| t.id)
+}
+
+/// 이 명령이 페이지 안 찾기(찾기 창 열기, 다음·이전 찾기)인가. 찾기는 페이지에 신뢰된 입력 이벤트를 보내지 않아, 되살리는 중인 탭의 위치 맞추기가
+/// 사용자가 만졌다고 알 수 없다. 그대로 두면 찾은 글자가 있는 곳에서 저장 위치로 도로 끌어 가므로 이 명령이 내려오면 맞추기를 그만두게 한다.
+fn is_find(command: i32) -> bool {
+    command == sys::IDC_FIND || command == sys::IDC_FIND_NEXT || command == sys::IDC_FIND_PREVIOUS
+}
+
+/// 이 브라우저(탭)에서 사용자가 찾기를 썼음을 컨트롤러에 알린다(UI 스레드): 되살리는 중이면 위치 맞추기가 손을 뗀다(`Controller::note_find`).
+fn note_find(browser: &Browser) {
+    let Some(target) = Handler::instance().and_then(|h| h.lock().ok().and_then(|h| h.target_of(browser.identifier()))) else { return };
+    if let Some(controller) = controller() {
+        controller.note_find(&target);
+    }
+}
+
+wrap_find_handler! {
+    pub struct FindResults;
+
+    impl FindHandler {
+        /// 찾기 결과가 왔다(`CefBrowserHost::Find`로 한 찾기). 일치가 있으면 크로미움이 그 글자로 페이지를 옮기므로 되살리는 중인 위치 맞추기는 손을 뗀다.
+        /// (크롬 모양 찾기 창의 결과는 이 처리기로 오지 않을 수 있다: 그 길은 위의 `is_find`로 `on_chrome_command`에서 잡는다)
+        fn on_find_result(
+            &self,
+            browser: Option<&mut Browser>,
+            _identifier: ::std::os::raw::c_int,
+            count: ::std::os::raw::c_int,
+            _selection_rect: Option<&Rect>,
+            _active_match_ordinal: ::std::os::raw::c_int,
+            _final_update: ::std::os::raw::c_int,
+        ) {
+            if let (Some(browser), true) = (browser, count > 0) {
+                note_find(browser);
+            }
+        }
+    }
+}
+
+/// 이 명령이 새로고침인가.
+fn is_reload(command: i32) -> bool {
+    command == sys::IDC_RELOAD || command == sys::IDC_RELOAD_BYPASSING_CACHE || command == sys::IDC_RELOAD_CLEARING_CACHE
+}
+
+/// 크롬의 앱 메뉴(툴바 ⋮) 항목·주소창 아이콘·툴바 단추를 보이고 켤지 묻는 질문에 내는 답: 늘 "크롬 기본대로"(1 = true).
+/// CEF C++의 `CefCommandHandler` 기본 구현은 넷 다 true를 돌려주지만, cef-rs는 C 함수 자리를 모두 채우고 덮어쓰지 않은 메서드는 `Default::default()`(0 = false)를 돌려준다.
+/// 그래서 `on_chrome_command`만 쓰면 크롬이 앱 메뉴의 모든 항목을 숨겨 ⋮ 메뉴에 "(비어있음)"만 남고, 주소창 아이콘(북마크 별, 확대, 번역 등)과 툴바 단추도 숨는다.
+/// 우리는 크롬 UI를 숨기지 않으므로 넷 다 이 값을 돌려준다.
+const CHROME_DEFAULT: ::std::os::raw::c_int = 1;
+
+wrap_command_handler! {
+    pub struct FrozenCommands;
+
+    impl CommandHandler {
+        /// 앱 메뉴(⋮) 항목: 크롬 기본대로 보인다(`CHROME_DEFAULT`).
+        fn is_chrome_app_menu_item_visible(&self, _browser: Option<&mut Browser>, _command_id: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            CHROME_DEFAULT
+        }
+
+        /// 앱 메뉴(⋮) 항목: 크롬이 켜 둔 것은 켜 둔다(`CHROME_DEFAULT`).
+        fn is_chrome_app_menu_item_enabled(&self, _browser: Option<&mut Browser>, _command_id: ::std::os::raw::c_int) -> ::std::os::raw::c_int {
+            CHROME_DEFAULT
+        }
+
+        /// 주소창 아이콘(북마크 별, 확대, 번역, 비밀번호 등): 크롬 기본대로 보인다(`CHROME_DEFAULT`).
+        fn is_chrome_page_action_icon_visible(&self, _icon_type: ChromePageActionIconType) -> ::std::os::raw::c_int {
+            CHROME_DEFAULT
+        }
+
+        /// 툴바 단추(프로필, 미디어, 에너지 절약 등): 크롬 기본대로 보인다(`CHROME_DEFAULT`).
+        fn is_chrome_toolbar_button_visible(&self, _button_type: ChromeToolbarButtonType) -> ::std::os::raw::c_int {
+            CHROME_DEFAULT
+        }
+
+        /// 1을 돌려주면 크롬은 그 명령을 하지 않는다.
+        fn on_chrome_command(&self, browser: Option<&mut Browser>, command_id: ::std::os::raw::c_int, _disposition: WindowOpenDisposition) -> ::std::os::raw::c_int {
+            let Some(browser) = browser else { return 0 };
+            // 앱이 창의 고른 탭을 크롬에게 묻는 중이다(`devtools::selected_in_window_of`): 답을 받고 명령은 하지 않는다
+            if crate::devtools::answer_probe(browser, command_id) {
+                return 1;
+            }
+            // 개발자 도구를 여는 명령이면 어느 탭에서 여는지 컨트롤러에 알린다(명령은 막지 않는다)
+            crate::devtools::note_command(browser, command_id);
+            // 찾기(Cmd+F·다음·이전): 되살리는 중인 탭의 위치 맞추기가 손을 떼게 한다. 명령은 막지 않는다(크롬이 찾기 창을 연다)
+            if is_find(command_id) {
+                note_find(browser);
+                return 0;
+            }
+            // 사용자의 다른 크롬 프로필에 있는 작업공간 창의 새 탭(Cmd+T): 그 작업공간의 탭으로 연다(`profiles::route_command`)
+            if crate::profiles::route_command(browser, command_id) {
+                return 1;
+            }
+            // 닫은 탭 다시 열기: 앱을 다시 켠 직후에는 되살리지 않고 남겨 둔 지난 세션이 먼저다(`reopen.rs`)
+            #[cfg(target_os = "macos")]
+            if command_id == crate::reopen::COMMAND && crate::reopen::intercept() {
+                return 1;
+            }
+            // 탭 닫기·창 닫기가 AI 작업공간 화면이 덮고 있는 창에 내려왔다(메뉴를 마우스로 골랐다. 단축키는 덮는 화면이 먼저 받는다):
+            // 보이지 않는 탭·창 대신 덮는 화면을 닫는다(`agent_ui::close_overlay_on`)
+            #[cfg(target_os = "macos")]
+            if (command_id == sys::IDC_CLOSE_TAB || command_id == sys::IDC_CLOSE_WINDOW) && crate::agent_ui::close_overlay_on(crate::handler::window_of(browser)) {
+                return 1;
+            }
+            // 창 닫기(Cmd+Shift+W, 파일 메뉴): 사용자가 열어 둔 작업공간 창이면 닫지 않고 다시 숨긴다(빨간 닫기 버튼과 같다). 작업공간을 끝내는 일은 따로다
+            #[cfg(target_os = "macos")]
+            if command_id == sys::IDC_CLOSE_WINDOW && crate::hidden_ws::hide_instead_of_close(crate::handler::window_of(browser)) {
+                return 1;
+            }
+            let reload = is_reload(command_id);
+            if !reload && command_id != sys::IDC_BOOKMARK_THIS_TAB && !is_zoom(command_id) {
+                return 0;
+            }
+            if replaying().lock().map(|mut s| s.remove(&(browser.identifier(), command_id))).unwrap_or(false) {
+                return 0;
+            }
+            let Some(tab) = frozen_target(browser) else { return 0 };
+            let Some(controller) = controller().cloned() else { return 0 };
+            tabripple_core::trace::log(format!("frozen command: chrome command {command_id} on frozen tab {tab}: reviving first"));
+            // 일반 새로고침: 되살리면 진짜 페이지가 뜬다(그게 새로고침이 하려던 일이다). 캐시를 건너뛰거나 비우는 새로고침과 북마크:
+            // 되살려 진짜 페이지가 뜬 뒤에 같은 명령을 다시 한다(캐시를 건너뛰는 불러오기, 진짜 주소와 제목).
+            let again = replays_after_revive(command_id).then(|| (browser.identifier(), command_id));
+            spawn(async move {
+                if let Err(e) = controller.user_revive(&tab).await {
+                    tabripple_core::trace::log(format!("frozen command: revive of {tab} failed: {e}"));
+                }
+                let Some((browser_id, command)) = again else { return };
+                let start = Instant::now();
+                loop {
+                    let ready = controller.list_tabs().into_iter().find(|t| t.id == tab).is_none_or(|t| !t.frozen && !t.loading);
+                    if ready || start.elapsed() > LOAD_PATIENCE {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+                // 확대는 되살린 사이트에만 한다: 아직 복사본이면 복사본 호스트의 배율을 바꾸게 된다
+                if is_zoom(command) && controller.list_tabs().into_iter().any(|t| t.id == tab && t.frozen) {
+                    tabripple_core::trace::log(format!("frozen command: {tab} is still a copy: not zooming it"));
+                    return;
+                }
+                // 그 탭이 지금 창에서 고른(보이는) 탭인가: 아니면 크롬 명령은 고른 다른 탭에 걸린다(`replay_for`)
+                let selected = controller.list_tabs().into_iter().any(|t| t.id == tab && t.active);
+                post_task(ThreadId::UI, Some(&mut ReplayCommand::new(browser_id, command, selected)));
+            });
+            1
+        }
+    }
+}
+
+wrap_task! {
+    struct ReplayCommand {
+        browser_id: i32,
+        command: i32,
+        selected: bool,
+    }
+
+    impl Task {
+        fn execute(&self) {
+            let Some(browser) = Handler::instance().and_then(|h| h.lock().ok().and_then(|h| h.browser(self.browser_id))) else { return };
+            let Some(host) = browser.host() else { return };
+            // 그 사이 다시 동결 화면이 됐으면 하지 않는다(확대면 복사본 호스트의 배율을 바꾸게 된다)
+            let url = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+            if tabripple_core::frozen_url::is_frozen(crate::engine::FROZEN_BASE, &url) {
+                return;
+            }
+            match replay_for(self.command, self.selected) {
+                Some(Replay::Zoom(zoom)) => host.zoom(zoom),
+                Some(Replay::ReloadIgnoringCache) => browser.reload_ignore_cache(),
+                Some(Replay::Chrome) => {
+                    if let Ok(mut s) = replaying().lock() {
+                        s.insert((self.browser_id, self.command));
+                    }
+                    host.execute_chrome_command(self.command, WindowOpenDisposition::CURRENT_TAB);
+                    if let Ok(mut s) = replaying().lock() {
+                        s.remove(&(self.browser_id, self.command));
+                    }
+                }
+                None => tabripple_core::trace::log(format!("frozen command: chrome command {} not replayed: the revived tab is no longer the selected tab", self.command)),
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 크롬은 CEF의 C 함수 자리(`_cef_command_handler_t`)로 묻는다: 앱 메뉴(⋮) 항목, 주소창 아이콘, 툴바 단추를 숨기거나 끄지 않아야 한다.
+    /// cef-rs가 덮어쓰지 않은 메서드에 0(false)을 돌려주어 ⋮ 메뉴가 "(비어있음)"만 보이던 회귀를 막는다. 실제 처리기를 만들어 C 함수 자리를 거쳐 부른다.
+    #[test]
+    fn the_command_handler_leaves_chrome_menus_icons_and_buttons_as_chrome_has_them() {
+        let handler = FrozenCommands::new();
+        for command in [sys::IDC_NEW_TAB, sys::IDC_NEW_WINDOW, sys::IDC_SHOW_HISTORY, sys::IDC_OPTIONS, sys::IDC_EXIT, sys::IDC_ZOOM_MENU, sys::IDC_BOOKMARKS_MENU, 0] {
+            assert_eq!(handler.is_chrome_app_menu_item_visible(None, command), 1, "app menu item {command} must stay visible");
+            assert_eq!(handler.is_chrome_app_menu_item_enabled(None, command), 1, "app menu item {command} must stay enabled");
+        }
+        for icon in [ChromePageActionIconType::BOOKMARK_STAR, ChromePageActionIconType::ZOOM, ChromePageActionIconType::TRANSLATE, ChromePageActionIconType::MANAGE_PASSWORDS, ChromePageActionIconType::FIND] {
+            assert_eq!(handler.is_chrome_page_action_icon_visible(icon), 1);
+        }
+        for button in [ChromeToolbarButtonType::MEDIA, ChromeToolbarButtonType::BATTERY_SAVER, ChromeToolbarButtonType::AVATAR] {
+            assert_eq!(handler.is_chrome_toolbar_button_visible(button), 1);
+        }
+        // 명령 자체는 가로채지 않는다(브라우저가 없으면 크롬이 그대로 한다)
+        assert_eq!(handler.on_chrome_command(None, sys::IDC_NEW_TAB, WindowOpenDisposition::CURRENT_TAB), 0);
+    }
+
+    /// 찾기 명령(찾기 창 열기·다음·이전)은 되살리는 중인 위치 맞추기를 그만두게 하는 신호이고, 다른 명령은 아니다. 명령은 가로채지 않고(크롬이 찾기 창을 연다),
+    /// 브라우저가 없으면 신호를 보내지 않고 지나간다.
+    #[test]
+    fn find_commands_cancel_the_pending_scroll_restore_but_are_not_intercepted() {
+        for command in [sys::IDC_FIND, sys::IDC_FIND_NEXT, sys::IDC_FIND_PREVIOUS] {
+            assert!(is_find(command), "{command} is a find command");
+            assert_eq!(FrozenCommands::new().on_chrome_command(None, command, WindowOpenDisposition::CURRENT_TAB), 0);
+        }
+        for command in [sys::IDC_RELOAD, sys::IDC_ZOOM_PLUS, sys::IDC_BOOKMARK_THIS_TAB, sys::IDC_NEW_TAB, sys::IDC_FIND_MENU, 0] {
+            assert!(!is_find(command), "{command} is not a find command");
+        }
+        // 브라우저 없이 부른 찾기 결과는 아무 일도 하지 않는다
+        FindResults::new().on_find_result(None, 1, 3, None, 1, 1);
+    }
+
+    /// 캐시를 건너뛰거나 비우는 새로고침은 되살린 뒤 다시 실행하고(그렇지 않으면 되살리는 불러오기가 캐시를 그대로 써서 일반 새로고침이 된다),
+    /// 일반 새로고침은 되살리는 것으로 끝나며, 북마크는 되살린 뒤에 다시 한다. 다른 명령은 가로채지 않는다.
+    #[test]
+    fn cache_bypassing_reloads_and_bookmarks_are_replayed_after_the_revive() {
+        assert!(replays_after_revive(sys::IDC_RELOAD_BYPASSING_CACHE));
+        assert!(replays_after_revive(sys::IDC_RELOAD_CLEARING_CACHE));
+        assert!(replays_after_revive(sys::IDC_BOOKMARK_THIS_TAB));
+        assert!(!replays_after_revive(sys::IDC_RELOAD), "a plain reload is the revive itself");
+        assert!(!replays_after_revive(sys::IDC_BACK));
+        // 확대·축소·실제 크기는 되살린 사이트에 한다(복사본 호스트의 배율을 바꾸지 않는다)
+        for zoom in [sys::IDC_ZOOM_PLUS, sys::IDC_ZOOM_MINUS, sys::IDC_ZOOM_NORMAL] {
+            assert!(is_zoom(zoom) && replays_after_revive(zoom));
+        }
+        assert!(!is_zoom(sys::IDC_RELOAD) && !is_zoom(sys::IDC_BOOKMARK_THIS_TAB));
+        assert!(is_reload(sys::IDC_RELOAD_BYPASSING_CACHE) && is_reload(sys::IDC_RELOAD_CLEARING_CACHE) && is_reload(sys::IDC_RELOAD));
+    }
+
+    /// 되살린 탭에 다시 하는 명령은 그 탭에만 걸린다: 확대와 캐시를 건너뛰는 새로고침은 고른 탭인지와 상관없이 그 탭의 브라우저에 직접 하고,
+    /// 창에 내리는 크롬 명령(북마크, 캐시 비우기)은 그 탭이 창에서 고른 탭일 때만 한다. 되살리는 사이 다른 탭을 골랐으면 그 다른 탭을 건드리지 않는다.
+    #[test]
+    fn a_replayed_command_only_ever_reaches_the_revived_tab() {
+        for selected in [true, false] {
+            assert_eq!(replay_for(sys::IDC_ZOOM_PLUS, selected), Some(Replay::Zoom(ZoomCommand::IN)));
+            assert_eq!(replay_for(sys::IDC_ZOOM_MINUS, selected), Some(Replay::Zoom(ZoomCommand::OUT)));
+            assert_eq!(replay_for(sys::IDC_ZOOM_NORMAL, selected), Some(Replay::Zoom(ZoomCommand::RESET)));
+            assert_eq!(replay_for(sys::IDC_RELOAD_BYPASSING_CACHE, selected), Some(Replay::ReloadIgnoringCache));
+        }
+        assert_eq!(replay_for(sys::IDC_BOOKMARK_THIS_TAB, true), Some(Replay::Chrome));
+        assert_eq!(replay_for(sys::IDC_BOOKMARK_THIS_TAB, false), None, "never bookmark the other tab");
+        assert_eq!(replay_for(sys::IDC_RELOAD_CLEARING_CACHE, true), Some(Replay::Chrome));
+        assert_eq!(replay_for(sys::IDC_RELOAD_CLEARING_CACHE, false), Some(Replay::ReloadIgnoringCache));
+    }
+}

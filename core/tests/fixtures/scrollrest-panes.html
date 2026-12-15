@@ -1,0 +1,61 @@
+<!doctype html><meta charset="utf-8"><title>scroll restore panes</title>
+<!-- 첫 로드(n=0)와 되살림(n>0)에서 다르게 그려지는 안쪽 스크롤 칸들. mode로 고른다:
+     swap: 첫 로드는 진짜 받은편지함(inbox), 되살리면 같은 자리에 활동 목록(activity)이 먼저 뜨고 `real` ms 뒤에 진짜 받은편지함이 나타난다.
+     empty: 진짜 칸(앞 글자가 로드마다 다르다) 옆에 내용이 없는 빈 `overflow: auto` 패널이 하나 있다.
+     idmove: 첫 로드는 id 있는 안쪽 칸(#content)이 스크롤되고, 되살리면 그 id가 body로 옮겨 가고 body 자신이 스크롤된다(칸은 없다).
+     hang: 키가 큰 문서. 되살리면 `ms` ms 동안 로드가 끝나지 않는다(그림 하나를 붙들어 둔다).
+     late: 첫 로드는 칸 #a·#b. 되살리면 #a만 있고, 로드 0.8초 뒤 #a를 새 요소로 한 번 갈아 끼우고(SPA의 다시 그리기) 로드 2초 뒤 #b를 그린다.
+     deep: 주 스크롤 칸이 열린 shadow root 안에 있고(#host의 main), 같은 출처 iframe(srcdoc)은 그 문서 자체가 스크롤된다. -->
+<style>
+  html, body { margin: 0; }
+  section { height: 300px; width: 500px; overflow: auto; }
+  p { margin: 0; height: 30px; }
+  html.idmove, html.idmove body { height: 100%; overflow: hidden; }
+  html.idmove #content { height: 100%; overflow: auto; }
+  html.idmove body.moved { overflow: auto; }
+</style>
+<body><div class="slot"></div>
+<script>
+  const q = new URLSearchParams(location.search), mode = q.get('mode') || 'swap';
+  const n = +(sessionStorage.getItem('n') || 0);
+  sessionStorage.setItem('n', String(n + 1));
+  const rows = (lead, count, h) => Array.from({ length: count }, (_, i) => '<p' + (h ? ' style="height:' + h + 'px"' : '') + '>' + (i === 0 ? lead : '') + ' row ' + i + '</p>').join('');
+  const pane = (lead) => { const s = document.createElement('section'); s.innerHTML = rows(lead, 200); return s; };
+  const slot = document.querySelector('.slot');
+  if (mode === 'swap') {
+    if (n === 0) slot.append(pane('inbox'));
+    else {
+      slot.append(pane('activity'));
+      setTimeout(() => slot.replaceChildren(pane('inbox')), +(q.get('real') || 3000));
+    }
+  } else if (mode === 'empty') {
+    slot.append(pane(n === 0 ? 'inbox' : 'v' + Math.random().toString(36).slice(2)));
+    const empty = document.createElement('section');
+    empty.className = 'empty';
+    slot.append(empty);
+  } else if (mode === 'idmove') {
+    document.documentElement.className = 'idmove';
+    if (n === 0) document.body.innerHTML = '<div id="content">' + rows('', 300, 40) + '</div>';
+    else { document.body.id = 'content'; document.body.className = 'moved'; document.body.innerHTML = rows('', 300, 40); }
+  } else if (mode === 'hang') {
+    slot.innerHTML = rows('', 300, 40);
+    if (n > 0) document.write('<img src="slow-sink?ms=' + +(q.get('ms') || 9000) + '" width="1" height="1">');
+  } else if (mode === 'late') {
+    const named = (id, lead) => { const s = pane(lead); s.id = id; return s; };
+    slot.append(named('a', 'alpha'));
+    if (n === 0) slot.append(named('b', 'beta'));
+    else addEventListener('load', () => {
+      setTimeout(() => { slot.querySelector('#a').replaceWith(named('a', 'alpha')); window.__swapped = true; }, 800);
+      setTimeout(() => { slot.append(named('b', 'beta')); window.__mounted = true; }, 2000);
+    });
+  } else if (mode === 'deep') {
+    const host = document.createElement('div');
+    host.id = 'host';
+    slot.append(host);
+    host.attachShadow({ mode: 'open' }).innerHTML = '<style>main { display: block; height: 300px; width: 500px; overflow: auto; } p { margin: 0; height: 30px; }</style><main>' + rows('shadow', 200) + '</main>';
+    const f = document.createElement('iframe');
+    f.style.cssText = 'display: block; width: 500px; height: 300px; border: 0';
+    f.srcdoc = '<!doctype html><style>body { margin: 0; } p { margin: 0; height: 30px; }</style>' + rows('frame', 200);
+    slot.append(f);
+  }
+</script>

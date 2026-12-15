@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>Busy</title>
+<body><p>busy frame text</p>
+<script>
+// 불러온 뒤 렌더러를 오래 붙잡는다(답하지 않는 iframe)
+window.__busyStarted = false;
+addEventListener('load', () => setTimeout(() => { window.__busyStarted = true; const t = Date.now(); while (Date.now() - t < 25000) {} }, 200));
+</script>

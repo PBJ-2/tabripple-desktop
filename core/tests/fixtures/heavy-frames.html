@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>heavy-frames</title>
+<body style="margin:0"><p>heavy heap and many same-process iframes</p>
+<script>
+  // 큰 힙(살아 있는 객체 백만 개)과 같은 프로세스 iframe 스무 개: 힙을 훑는 검사가 프레임마다 한 번씩 돌면 동결 가드의 제한 시간을 넘긴다.
+  window.__keep = Array.from({ length: 1000000 }, (_, i) => ({ i }));
+  for (let n = 0; n < 20; n++) {
+    const f = document.createElement('iframe');
+    f.src = 'plain.html';
+    f.style.cssText = 'display:block;width:300px;height:40px;border:0';
+    document.body.appendChild(f);
+  }
+</script>

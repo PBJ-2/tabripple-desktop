@@ -1,0 +1,36 @@
+# TabRipple's own code, licensed under the Apache License, Version 2.0 (see the LICENSE file at the repository root).
+[package]
+name = "tabripple-light"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "TabRipple Light: 별도 프로세스에서 페이지를 읽는 가벼운 엔진 헬퍼(표준 입출력 JSON-RPC, 샌드박스)"
+
+[lib]
+name = "tabripple_light"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tabripple-light"
+path = "src/main.rs"
+
+[dependencies]
+tokio = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+url = { workspace = true }
+libc = "0.2"
+# 가져오기 중개자와 말하는 프로토콜만 쓴다(중개자 본체는 부모 프로세스에 있다)
+tabripple-light-broker = { path = "../broker", default-features = false }
+# 읽기 엔진(DESIGN-own-engine.md): 세션이 문서를 읽고, 가져오기는 이 크레이트의 통로 adapter(`port.rs`)로만 나간다.
+tabripple-read-session = { path = "../engine/session" }
+
+# 빌드 스크립트가 같은 세션 크레이트로 V8 시작 스냅샷을 만든다(DESIGN 3.5). 같은 패키지를 다른 이름으로 두 번 걸 수 없어서 일반 의존과 같은 이름으로 둔다.
+[build-dependencies]
+tabripple-read-session = { path = "../engine/session" }
+
+[dev-dependencies]
+tabripple-light-broker = { path = "../broker" }
+tempfile = "3"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

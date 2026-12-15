@@ -1,0 +1,26 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Many entrances</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;color:#222}main{padding:24px}
+.row{display:flex;gap:24px;align-items:flex-start;margin:16px 0}
+/* 값을 쥐지 않고 끝난 등장 애니메이션이 있는 작은 점이 아주 많다(끝난 애니메이션을 찾는 일이 한도에 걸린다) */
+@keyframes pop{from{opacity:0}to{opacity:1}}
+#dots{display:flex;flex-wrap:wrap;width:700px}
+.f{display:inline-block;width:6px;height:6px;margin:1px;background:#68a;opacity:.5;animation:pop .05s linear}
+/* 마우스를 올리면 열리는 메뉴(동결 때 그려지지 않았다) */
+.menu{position:relative;display:inline-block;padding:8px 12px;background:#eee}
+.menu .drop{display:none;position:absolute;left:0;top:100%;width:160px;background:#fff;border:1px solid #999;padding:8px;z-index:5}
+.menu:hover .drop{display:block;animation:drop-in 1.5s ease-out both}
+@keyframes drop-in{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:none}}
+/* 처음에 한 번 튀어나오고 끝난 단추: 마우스를 올리면 다른 애니메이션이 돈다 */
+@keyframes bump{from{transform:scale(1)}50%{transform:scale(1.2)}to{transform:scale(1)}}
+.bump{display:inline-block;padding:6px 10px;background:#def;animation:pop .05s linear}
+.bump:hover{animation:bump 1.5s ease-out 1}</style>
+</head>
+<body><main>
+<h1>Many entrances</h1>
+<nav class="row"><span class="menu" id="menu">Products<span class="drop" id="drop">Laptops<br>Phones</span></span><span class="bump" id="bump">Bump</span></nav>
+<div id="dots"></div>
+<p>Static text below.</p>
+</main>
+<script>{ const d = document.getElementById('dots'); for (let i = 0; i < 2100; i++) { const f = document.createElement('i'); f.className = 'f'; d.appendChild(f); } }</script>
+</body></html>

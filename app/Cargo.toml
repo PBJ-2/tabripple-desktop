@@ -1,0 +1,71 @@
+[package]
+name = "tabripple-desktop"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# 이 크레이트는 tabripple 저장소의 다른 워크스페이스에 속하지 않는 독립 앱이다.
+[workspace]
+
+[[bin]]
+name = "tabripple-desktop"
+path = "src/main.rs"
+
+[[bin]]
+name = "tabripple-desktop-helper"
+path = "src/bin/helper.rs"
+
+# 시험·진단용 환경 변수(TABRIPPLE_TEST_PORT 등, src/testenv.rs). 릴리스 build.sh는 켜지 않고, 시험 구동기용 번들(build.sh --test-switches)만 켠다.
+[features]
+default = []
+# 기기 간 동기화(탭 보내기·다른 기기의 탭·크롬 설정의 동기화 칸). 공개 알파 번들(build.sh --public-alpha)은 끈다.
+device-sync = []
+test-switches = ["tabripple-agent/test-switches", "tabripple-sync/simulator"]
+
+[dependencies]
+cef = { version = "156.4.0", default-features = false }
+tabripple-core = { path = "../core" }
+# 에이전트의 시험 스위치(TABRIPPLE_LIGHT_BIN)는 앱의 test-switches 기능으로만 켠다
+tabripple-agent = { path = "../agent", default-features = false }
+tokio = { version = "1", features = ["rt-multi-thread", "time"] }
+serde_json = "1"
+libc = "0.2"
+anyhow = "1"
+base64 = "0.22"
+qrcode = { version = "0.14", default-features = false }
+rqrr = { version = "0.10", default-features = false }
+serde = { version = "1", features = ["derive"] }
+tabripple-sync = { path = "../sync" }
+tabripple-sync-proto = { path = "../sync-proto" }
+url = "2"
+uuid = "1"
+
+[dev-dependencies]
+# `idle.rs` 시험: 시간을 멈춘 런타임으로 대기·반복을 잰다
+tokio = { version = "1", features = ["rt", "time", "test-util"] }
+# 비밀번호 다리 확인(`sync_app.rs`의 probe_bridge) 시험: 답을 미루는 가짜 브라우저(`fakebrowser`)
+tabripple-core = { path = "../core", features = ["testkit"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2 = "0.6.3"
+objc2-foundation = "0.3.2"
+objc2-app-kit = { version = "0.3", features = [
+    "NSApplication",
+    "NSButton",
+    "NSControl",
+    "NSEvent",
+    "NSImage",
+    "NSMenu",
+    "NSMenuItem",
+    "NSResponder",
+    "NSSharingService",
+    "NSUserInterfaceValidation",
+    "NSView",
+    "NSWindow",
+] }
+
+# cef-dll-sys의 build.rs가 CMake 제너레이터를 Ninja로 고정하는데 이 Mac에는 ninja가 없다.
+# 새 도구를 받지 않기 위해 vendor/ 복사본에서 `.generator("Ninja")`만 뺀 버전을 쓴다(build.sh가 만든다).
+[patch.crates-io]
+cef-dll-sys = { path = "vendor/cef-dll-sys" }

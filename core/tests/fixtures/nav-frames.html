@@ -1,0 +1,19 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>nav frames</title>
+<style>html, body { margin: 0; height: 100%; }</style>
+<!-- 복사본에서 누른 링크·단추가 다른 페이지로 갈 때 그 사이에 원래 페이지가 보이는지 화면 프레임으로 보는 페이지:
+     처음 열 때(동결되는 페이지)는 파란 배경, 다시 열면(되살린 페이지) 초록 배경이다. 목적지(`ref-target`)는 흰 배경이고 1.5초 늦게 온다
+     (그동안 무엇이 보이는지 본다). `stay`는 페이지를 옮기지 않는 단추, `f204` 링크는 204(내용 없음)로 답해 이 탭을 옮기지 않는다 -->
+<script>
+const key = 'nav-frames' + location.search;
+const first = !localStorage.getItem(key);
+localStorage.setItem(key, '1');
+document.documentElement.style.background = first ? '#2050d0' : '#20b040';
+</script>
+<body>
+<button id="go" style="position:absolute;left:100px;top:300px;width:300px;height:80px;font-size:24px" onclick="location.href = '/ref-target?slow=1500&c=fbtn'">Go</button>
+<a href="/ref-target?slow=1500&c=flink" style="position:absolute;left:500px;top:300px;width:300px;height:80px;display:block;font-size:24px;background:#fff">Link</a>
+<button id="stay" style="position:absolute;left:100px;top:450px;width:300px;height:80px;font-size:24px" onclick="this.textContent = 'Done'">Stay</button>
+<a href="/ref-beacon?c=f204" style="position:absolute;left:500px;top:450px;width:300px;height:80px;display:block;font-size:24px;background:#fff">No content</a>
+</body>

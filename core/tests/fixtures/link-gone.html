@@ -1,0 +1,21 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>link gone</title>
+<body style="margin:0;font:20px/1.4 sans-serif">
+<!-- 처음 열 때만 링크를 그린다: 되살린 페이지에는 복사본에서 누른 링크가 없다(그때는 동결 때 적은 rel·target으로 같은 링크를 만들어 누른다) -->
+<script>
+const first = !localStorage.getItem(location.pathname + location.search);
+if (first) {
+  localStorage.setItem(location.pathname + location.search, '1');
+  document.write('<p style="margin:20px"><a href="/ref-target?c=gone" target="_blank" rel="noreferrer">gone link</a></p>');
+}
+</script>
+<p style="margin:20px">stays</p>
+<!-- 같은 주소지만 같은 탭·rel 없는 바닥글 링크: 되살린 페이지에서 이것을 대신 누르면 크롬이 보내지 않았을 Referer를 보낸다(누르지 않고 적은 속성으로 만들어 누른다) -->
+<script>
+if (!first || location.search !== '?unique') {
+  document.write('<p style="margin:20px"><a href="/ref-target?c=gone">footer link to the same address</a></p>');
+}
+</script>
+<div style="height:1500px"></div>
+</body>

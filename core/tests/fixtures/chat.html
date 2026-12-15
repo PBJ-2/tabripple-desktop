@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>chat</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<!-- 대화 화면 모양: 새 글이 아래에 붙는 대화 목록(flex column-reverse). 맨 아래(가장 새 글)가 scrollTop 0이고 위로 올라가면 음수가 된다 -->
+<style>
+  body { margin: 0; font: 14px/1.2 sans-serif; background: #fff; }
+  #chat { position: fixed; left: 0; top: 0; bottom: 0; width: 360px; overflow: auto; display: flex; flex-direction: column-reverse; background: #eef2ff; }
+  #chat p { flex: none; margin: 0; height: 30px; line-height: 30px; padding: 0 10px; border-bottom: 1px solid #c7d2fe; }
+  #main { margin-left: 360px; height: 3000px; padding: 16px; }
+</style>
+<div id="chat"></div>
+<div id="main">conversation details</div>
+<script>
+  var s = '';
+  for (var i = 0; i < 200; i++) s += '<p>message ' + i + '</p>';
+  document.getElementById('chat').innerHTML = s;
+</script>

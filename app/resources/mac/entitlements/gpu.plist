@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- V8 JIT(MAP_JIT). 크로미움 156의 chrome/app/helper-*-entitlements.plist와 같다 -->
+	<key>com.apple.security.cs.allow-jit</key>
+	<true/>
+	<!-- ad-hoc 서명에는 팀 ID가 없어, 강화 런타임의 라이브러리 검증이 같은 번들의 CEF 프레임워크(ad-hoc)도 거부한다. 개발자 ID로 서명하면 뺄 수 있다 -->
+	<key>com.apple.security.cs.disable-library-validation</key>
+	<true/>
+</dict>
+</plist>

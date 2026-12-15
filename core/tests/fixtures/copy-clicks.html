@@ -1,0 +1,27 @@
+<!doctype html><meta charset="utf-8"><title>copy clicks</title>
+<!-- HTML 복사본의 눌림 시험: 낱말을 고를 문단, 안쪽 스크롤 칸 맨 위의 단추(아래는 빈 내용), 따로 떨어진 단추와 글자 칸, 줄마다 같은 단추가 있는 스크롤 목록. 나머지는 빈 곳이다 -->
+<style>
+body{margin:0;font:20px sans-serif}
+#w{position:absolute;left:40px;top:20px;margin:0}
+#pane{position:absolute;left:40px;top:100px;width:300px;height:300px;overflow:auto;border:2px solid #333}
+#pb{display:block;width:200px;height:60px;font:20px sans-serif}
+.a{position:absolute;left:500px;width:220px;height:40px;box-sizing:border-box;font:20px sans-serif}
+#list{position:absolute;left:500px;top:300px;width:220px;height:200px;overflow:auto;margin:0;padding:0;list-style:none;border:2px solid #333}
+#list li{height:100px;box-sizing:border-box;padding:10px}
+#list button{width:120px;height:40px;font:20px sans-serif}
+</style>
+<script>
+// 눌린 횟수는 `window.R`
+window.R = { pb: 0, b1: 0, la: 0, lb: 0, od: 0 };
+function bump(k) { R[k]++; document.title = 'R:' + JSON.stringify(R); }
+</script>
+<p id="w">pick a word here</p>
+<div id="pane"><button id="pb" onclick="bump('pb')">Pane button</button><div style="height:2000px"></div></div>
+<button id="b1" class="a" style="top:100px" onclick="bump('b1')">Like</button>
+<input id="q" name="q" class="a" placeholder="Search box" style="top:200px">
+<!-- 처리기만 있는 상자(역할·손가락 커서 없음): 복사본에서는 처리기가 정제돼 사라진다 -->
+<div id="od" onclick="bump('od')" style="position:absolute;left:760px;top:100px;width:120px;height:60px;border:1px solid #999">Open</div>
+<!-- 같은 이름의 단추가 줄마다 있는 안쪽 스크롤 목록: 동결 때 줄 A·B가 보인다 -->
+<ul id="list"><li id="ra"><button onclick="bump('la')">Star</button> A</li><li id="rb"><button onclick="bump('lb')">Star</button> B</li><li id="rc"><button>Star</button> C</li><li id="rd"><button>Star</button> D</li></ul>
+<!--split-->
+<div style="height:1500px"></div>

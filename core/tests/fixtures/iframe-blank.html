@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>iframe-blank</title>
+<body style="margin:0"><p>about:blank iframe</p>
+<iframe id="f" style="display:block;width:400px;height:200px;border:0"></iframe>
+<script>
+const f = document.getElementById('f');
+f.contentDocument.open();
+f.contentDocument.write("<body style='margin:0'><textarea id='t' style='width:380px;height:120px'></textarea>");
+f.contentDocument.close();
+</script>

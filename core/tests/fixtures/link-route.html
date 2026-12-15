@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>link route</title>
+<!-- 해시 길로 화면을 고르는 앱: 처음에는 `#/orders/A`에 머물고, 다시 열면(되살림) 곧바로 `#/orders/B`로 바꾼다(`?stay`면 바꾸지 않는다).
+     복사본은 `#/orders/A` 화면이므로 되살린 페이지가 `#/orders/B`면 그 화면에서 링크를 누르지 않는다(다른 화면이다) -->
+<script>
+const key = 'link-route' + location.search;
+if (localStorage.getItem(key) && location.hash === '#/orders/A' && !location.search.includes('stay')) history.replaceState(null, '', '#/orders/B');
+localStorage.setItem(key, '1');
+</script>
+<body style="margin:0;font:20px/1.4 sans-serif">
+<p style="margin:20px"><a href="/ref-target?c=route">order link</a></p>
+<div style="height:1500px"></div>
+</body>

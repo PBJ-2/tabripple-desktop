@@ -1,0 +1,33 @@
+[package]
+name = "tabripple-light-broker"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "TabRipple Light 가져오기 중개자: 네트워크가 없는 헬퍼 대신 부모 프로세스가 요청을 검사하고 보낸다(쿠키는 여기에만 있다)"
+
+[lib]
+name = "tabripple_light_broker"
+path = "src/lib.rs"
+
+# `wire`(프로토콜)만 쓰는 쪽(헬퍼)은 기본 기능을 끈다. 중개자 본체(`broker`)는 부모(에이전트)와 시험이 쓴다.
+# 다른 워크스페이스(에이전트)에서 경로로 끌어 쓰므로 워크스페이스 상속 없이 버전을 적는다.
+[features]
+default = ["broker"]
+broker = ["dep:tabripple-fetch-guard", "dep:tabripple-cookie-state", "dep:http", "dep:tokio", "dep:url", "dep:libc"]
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+# 자체 설계 엔진의 부모 쪽 조각(주소 검사·연결·프록시·TLS·크기 제한, 쿠키 상태). 옛 엔진의 네트워크 층과 reqwest 의존을 대체한다.
+tabripple-fetch-guard = { path = "../engine/guard", optional = true }
+tabripple-cookie-state = { path = "../engine/cookies", optional = true }
+http = { version = "1", optional = true }
+tokio = { version = "1", features = ["full"], optional = true }
+url = { version = "2", optional = true }
+libc = { version = "0.2", optional = true }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }
+# 시험 `spawn_fds`가 부모의 fd 3·4에 미끼를 건다
+libc = "0.2"

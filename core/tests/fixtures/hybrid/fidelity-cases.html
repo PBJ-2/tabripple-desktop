@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Copy fidelity fallbacks</title>
+<style>
+body { font: 18px/1.4 Helvetica, Arial, sans-serif; margin: 0; padding: 20px; }
+.tall { height: 4600px; background: linear-gradient(#fff, #eef); }
+.fjs { font-family: JsFamiljen, serif; font-size: 22px; }
+x-panel:state(closed) .menu { display: none; }
+</style></head>
+<body>
+<h1>Copy fidelity fallbacks</h1>
+<p id="top">A page whose lower part the copy cannot show like the live page.</p>
+<div class="tall"></div>
+<div id="case"></div>
+<script>
+const kind = new URLSearchParams(location.search).get('case');
+const box = document.getElementById('case');
+if (kind === 'closed') {
+  customElements.define('x-closed', class extends HTMLElement { constructor() { super(); const r = this.attachShadow({ mode: 'closed' }); r.innerHTML = '<b>OK-closed-shadow </b><slot name="a"></slot>'; } });
+  box.innerHTML = '<x-closed><span slot="a">OK-closed-slotted</span><span>LEAK-closed-unslotted</span></x-closed>';
+} else if (kind === 'jsfont') {
+  box.innerHTML = '<span class="fjs">OK-font-js</span>';
+  new FontFace('JsFamiljen', 'url(Familjen-Latin.woff2?js=1)').load().then((f) => document.fonts.add(f));
+} else if (kind === 'jsfontcontents') {
+  // Text set in a script-loaded font directly inside a box-less (display: contents) element: it is drawn like any other text.
+  box.innerHTML = '<span class="fjs" style="display:contents">OK-font-contents</span>';
+  new FontFace('JsFamiljen', 'url(Familjen-Latin.woff2?js=3)').load().then((f) => document.fonts.add(f));
+} else if (kind === 'state') {
+  customElements.define('x-panel', class extends HTMLElement { constructor() { super(); this.attachInternals().states.add('closed'); } });
+  box.innerHTML = '<x-panel><div class="menu">LEAK-state-menu</div></x-panel>';
+} else if (kind === 'frame') {
+  box.innerHTML = '<iframe src="frame-a.html" width="320" height="160"></iframe>';
+} else if (kind === 'closedhidden') {
+  // A closed-shadow widget inside a faded-out box: nothing of it is visible, in the page or in a copy.
+  customElements.define('x-closed', class extends HTMLElement { constructor() { super(); const r = this.attachShadow({ mode: 'closed' }); r.innerHTML = '<b>OK-closed-shadow</b>'; } });
+  box.innerHTML = '<div style="opacity:0"><x-closed></x-closed></div>';
+} else if (kind === 'closedself' || kind === 'closednone') {
+  // A closed-shadow widget that hides itself with a rule inside its own root: its light children (a slotted picture and caption) never show.
+  const rule = kind === 'closedself' ? ':host{opacity:0}' : ':host{display:none}';
+  customElements.define('x-self', class extends HTMLElement { constructor() { super(); const r = this.attachShadow({ mode: 'closed' }); r.innerHTML = '<style>' + rule + '</style><slot></slot>'; } });
+  box.innerHTML = '<x-self><img src="img/t1.png" width="160" height="120"><span>LEAK-closed-self</span></x-self>';
+} else if (kind === 'fonthidden') {
+  // A script-loaded font used only by text that is not shown.
+  box.innerHTML = '<span class="fjs" style="display:none">OK-font-hidden</span><span class="fjs" style="position:absolute;left:-9999px">OK-font-offscreen</span><p>OK-font-plain</p>';
+  new FontFace('JsFamiljen', 'url(Familjen-Latin.woff2?js=2)').load().then((f) => document.fonts.add(f));
+} else if (kind === 'frameblank') {
+  // An empty frame: the copy's empty box looks the same as the live page.
+  box.innerHTML = '<iframe src="about:blank" width="320" height="160" style="border:0"></iframe>';
+} else if (kind === 'framefill') {
+  // A frame whose own background is gray but whose document paints it white: the live page shows a white box.
+  box.innerHTML = '<iframe srcdoc="<body style=&quot;background:#fff&quot;></body>" width="200" height="100" style="position:absolute;left:40px;top:5000px;border:0;background:#888"></iframe>';
+} else if (kind === 'blob') {
+  const c = document.createElement('canvas'); c.width = 160; c.height = 80;
+  // A picture, not one flat colour: an empty box in the copy cannot look like it.
+  const g = c.getContext('2d'); g.fillStyle = '#070'; g.fillRect(0, 0, 160, 80); g.fillStyle = '#fd0'; g.fillRect(40, 20, 80, 40);
+  c.toBlob((b) => { const i = new Image(160, 80); i.src = URL.createObjectURL(b); box.append(i); });
+}
+</script>
+</body></html>

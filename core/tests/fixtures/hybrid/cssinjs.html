@@ -1,0 +1,45 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>CSS-in-JS</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;color:#222}main{padding:24px}.row{display:flex;gap:16px;margin:16px 0}
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(300px)}}
+@keyframes fade{from{opacity:0}to{opacity:1}}
+.mover{width:80px;height:40px;background:#e74;animation:slide 10s linear -5s paused}
+.fade{opacity:0;animation:fade .15s ease-out forwards;background:#7b4;width:120px;height:40px}
+/* 가상 요소의 애니메이션(멈춘 중간): 복사본은 이 값을 멈춤 스타일의 규칙으로 쥔다 */
+.pmover::before{content:"";display:block;width:60px;height:30px;background:#36c;animation:slide 10s linear -5s paused}
+/* attr()가 읽는 값: 규칙이 고르는 그려진 요소의 값만 남는다 */
+.tab::after{content:attr(data-content);font-weight:700;margin-left:8px}
+/* 더 센 규칙이 그 가상 요소를 `content: none`으로 덮으면 값은 그려지지 않는다: 남지 않는다 */
+.tab.off::after{content:none}
+/* 값을 쥐지 않고 끝난 등장 애니메이션: 복사본에서 다시 돌지 않는다. 그려지지 않는 요소(`display: none`)의 것은 표지를 달지 않는다 */
+.pop{animation:fade .05s ease-out;background:#c7e;width:120px;height:20px}
+.hiddenpop{display:none;animation:fade .05s ease-out}
+/* 스크립트가 만든 애니메이션의 대상(복사본에서 다시 만들 길이 없어 지금 값을 박는다) */
+.waapi{width:120px;height:20px;background:#4ac}</style>
+<!-- 글이 빈 `<style>`: 규칙은 스크립트가 `insertRule`로만 넣는다(emotion의 빠른 모드) -->
+<style id="emotion"></style>
+<!-- 글이 있는 `<style>`에 규칙을 더 넣는다 -->
+<style id="mixed">.label{color:#333}</style>
+</head>
+<body><main>
+<h1>Cards</h1>
+<div class="row"><div class="card css-1x">First card</div><div class="card css-2y">Second card</div></div>
+<p class="label">Label</p><p class="label-strong">Strong label</p>
+<div class="mover"></div>
+<div class="fade"></div>
+<div class="pmover"></div>
+<div class="pop"></div><div class="hiddenpop"></div><div class="waapi"></div>
+<p><a class="tab" data-content="Pull requests">Tab</a> <span data-content="SECRET-unread">Other</span> <span class="tab" hidden data-content="SECRET-hidden"></span>
+<a class="tab off" data-content="SECRET-none">Off</a>
+<!-- 페이지가 스스로 단 표지(우리 표지와 같은 이름): 믿지 않는다 -->
+<span data-tr-ar="data-content" data-content="SECRET-forged">Forged</span></p>
+<p>Plain text after the animated boxes.</p>
+</main>
+<script>
+const e = document.getElementById('emotion').sheet;
+e.insertRule('.card{background:#cfe;padding:12px;border:2px solid #39f;border-radius:6px}', 0);
+e.insertRule('.css-2y{background:#fec;font-weight:700}', 1);
+document.getElementById('mixed').sheet.insertRule('.label-strong{color:#a00;font-weight:700;font-size:20px}', 1);
+document.querySelector('.waapi').animate([{ opacity: 0.4 }, { opacity: 0.4 }], { duration: 600000 });
+</script>
+</body></html>

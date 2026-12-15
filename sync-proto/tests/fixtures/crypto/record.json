@@ -1,0 +1,173 @@
+{
+  "description": "AES-256-GCM record encryption (design 4.4). plaintext = UTF-8 json + ASCII spaces up to a multiple of padBlock (256 for password/address, 64 otherwise; unchanged if already a multiple). sealed = nonce(12) || ciphertext || tag(16), key = recordKey(epochKey), aad = UTF-8 of \"tabripple/v2|\" + account + \"|\" + type + \"|\" + id + \"|\" + decimal epoch. tamper: apply each change to records[0] alone and opening must fail (sealedFlipByte: XOR byte at that index with 0x01; sealedTruncate: keep only that many leading bytes). pairBlobs: design 4.5, key = pairKey(secret), aad = \"tabripple/v2/pair|\" + pairingId, same sealed layout, plaintext not padded.",
+  "padding": [
+    {
+      "block": 64,
+      "length": 1,
+      "paddedLength": 64
+    },
+    {
+      "block": 64,
+      "length": 63,
+      "paddedLength": 64
+    },
+    {
+      "block": 64,
+      "length": 64,
+      "paddedLength": 64
+    },
+    {
+      "block": 64,
+      "length": 65,
+      "paddedLength": 128
+    },
+    {
+      "block": 64,
+      "length": 200,
+      "paddedLength": 256
+    },
+    {
+      "block": 256,
+      "length": 1,
+      "paddedLength": 256
+    },
+    {
+      "block": 256,
+      "length": 256,
+      "paddedLength": 256
+    },
+    {
+      "block": 256,
+      "length": 257,
+      "paddedLength": 512
+    }
+  ],
+  "pairBlobs": [
+    {
+      "aad": "tabripple/v2/pair|pr_5eed0000",
+      "keyring": "{\"body\":\"eyJ2IjoxfQ\",\"mac\":\"pair-vector-0\"}",
+      "nonce": "8f2854301e2eff99ce7025c1",
+      "pairingId": "pr_5eed0000",
+      "sealed": "8f2854301e2eff99ce7025c1ea0443da5afe598b1ced89070181e2606a164cb6825ac210a6ace05b85d231fd7566d17c9ea6076d15e1672c92a637daf51542c84f52de75140cb2",
+      "secret": "164ae767bce453a99db7a9c3ec57ad9bab816e5412d5ff1b0bdbf35d22899290"
+    },
+    {
+      "aad": "tabripple/v2/pair|pr_5eed0001",
+      "keyring": "{\"body\":\"eyJ2IjoxfQ\",\"mac\":\"pair-vector-1\"}",
+      "nonce": "94fa0cdd0b7f8f385aa682f6",
+      "pairingId": "pr_5eed0001",
+      "sealed": "94fa0cdd0b7f8f385aa682f618cc9d35c7232eb66a78b358f84020b282c89f33838cd1afc8d29767cd6e233bf1420e1163ab95dd5cd12feb99e27b472702f9736274f7cd9f13df",
+      "secret": "515989acb586ab7f76e7ec6044b75d5db1f9ac1c82f1657d12549b685d0b161f"
+    }
+  ],
+  "records": [
+    {
+      "aad": "tabripple/v2|acc_01J9ZK3Q7R|bookmark|bm.6f1c0e9a-2b4d-4c3e-9f10-1a2b3c4d5e6f|1",
+      "account": "acc_01J9ZK3Q7R",
+      "epoch": 1,
+      "epochKey": "c23de35fdbc300ca2f0a2a360a6e4466d437cf7269f2fe008f507a95ffe013bd",
+      "id": "bm.6f1c0e9a-2b4d-4c3e-9f10-1a2b3c4d5e6f",
+      "json": "{\"schema\":2,\"readMin\":2,\"writeMin\":2,\"rec\":{\"url\":\"https://example.com/\",\"title\":\"Example\"}}",
+      "nonce": "9734f687fb9855a3c6bf2009",
+      "padBlock": 64,
+      "paddedLength": 128,
+      "sealed": "9734f687fb9855a3c6bf2009cd8d11154b93f491487f94fd98bb01b2163e0ef9410fb2d0d868d8634f8747a7fa5f422f879222151dfb097d7ac386de0f96cbd00031b5e56766b811810bb630a8f365562a943f38c67ecf186c7f138bb5bae188c97d4fd296cf9e78132d7a93273a5a662bd2a0c7ecab229d1883517c0262e1a4585aea46e28b79d83087dcde947b53d452662f3bf1c56c2e69a6d25d",
+      "type": "bookmark"
+    },
+    {
+      "aad": "tabripple/v2|acc_01J9ZK3Q7R|session|se.dev_mac_01|2",
+      "account": "acc_01J9ZK3Q7R",
+      "epoch": 2,
+      "epochKey": "8422d3368a09f14dde767cc0d69326dcc42702048e842b5c76b64bc81f00f3d3",
+      "id": "se.dev_mac_01",
+      "json": "{\"schema\":2,\"readMin\":2,\"writeMin\":2,\"rec\":{\"tabs\":[],\"n\":\"xy\"}}",
+      "nonce": "5a6b3a4e58b57e5fcdad8014",
+      "padBlock": 64,
+      "paddedLength": 64,
+      "sealed": "5a6b3a4e58b57e5fcdad8014fc57e8ba2054548526d60b33ed91febdfd7fe074b2da55fc40246cd059b2b65e0b479ca44e8699a652de290b5605e3986b292955b95e7bcede45be2350162d5312f42515f3a52b337fa979d7b24c413b",
+      "type": "session"
+    },
+    {
+      "aad": "tabripple/v2|acc_01J9ZK3Q7R|password|pw.0c7d2f8e-6a51-4b0e-8d3f-2e9a7b1c4d60|3",
+      "account": "acc_01J9ZK3Q7R",
+      "epoch": 3,
+      "epochKey": "a8201d31b6f0d3f4fa311c0d51841cd0f78464fadadd62e792d8576d5488b254",
+      "id": "pw.0c7d2f8e-6a51-4b0e-8d3f-2e9a7b1c4d60",
+      "json": "{\"schema\":2,\"readMin\":2,\"writeMin\":2,\"rec\":{\"origin\":\"https://login.example.com\",\"user\":\"kim@example.com\",\"pass\":\"correct horse battery staple\"}}",
+      "nonce": "d863f73d2648eaea0d921833",
+      "padBlock": 256,
+      "paddedLength": 256,
+      "sealed": "d863f73d2648eaea0d9218334d08ca75fb75049c753c5d2e1eaee58a6a9b1c09c3feac833028396446d52c8d95047cb68aeffeddfe87937de86d001e760bf1afc2448a8530a806cb6d9b5b9bb92eece05e9b48d5ed73a8b316e248e749e68dbb8c3c1487913752da27ded1a38eb1a1bb0e6e0f82c3d4d360833fd0f44dd6677b7f3d2d754dd508750f4c3b6cd41e70ed22de9f4cab7e0aafd67d972f382bb433bbae01c21ab15a03b81171c976a3f01a3377f487598724f39b3e1f099bdecb84e0a4553c3e76aa73341da4a50b729eda62049825772c76f975e56408ddc75c526150e7f5a5331699e1f05697b09a70cdf97fafed3054b3eb65a5ec230bcf5e430fcac2a2e7d738b68b3e2a2c03134e6df872674e9a7117afa94be587",
+      "type": "password"
+    },
+    {
+      "aad": "tabripple/v2|acc_01J9ZK3Q7R|address|ad.9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d|3",
+      "account": "acc_01J9ZK3Q7R",
+      "epoch": 3,
+      "epochKey": "a8201d31b6f0d3f4fa311c0d51841cd0f78464fadadd62e792d8576d5488b254",
+      "id": "ad.9a8b7c6d-5e4f-4a3b-8c2d-1e0f9a8b7c6d",
+      "json": "{\"schema\":2,\"readMin\":2,\"writeMin\":2,\"rec\":{\"name\":\"홍길동\",\"line1\":\"서울특별시 중구 세종대로 110\",\"zip\":\"04524\"}}",
+      "nonce": "79e4747596284b20cb728aa0",
+      "padBlock": 256,
+      "paddedLength": 256,
+      "sealed": "79e4747596284b20cb728aa00d678b1310f1420bc1420123b28ec27489553deb44646a730927b40eba43e1effaa1291734c38da9f5fdd3944500950c6e4b171b88d623746cd387e00c8a9787c7ef5666fef1253cc45b4de0b5fb87458727facf5b4cab0bc87cc2a73a3481fb48e03de87f9709e7f52984130794dd347f032014bfc67d430673853f62f73659fa06299ccf495d9f3e974e608ac3411f3beb09d35f78dd77333da3ccfca615654b1fd3cb82d961b8e98fa5579d81dd2b346574e10c328347f5fbdf72781c30eaa7fa21b9dca3cd27a116b546a1cfb1d1e4fe345a9bb75c8da380c2bc395df3a4a9ebbd873d9d1d41ac0fe3dcbbd2e2a507c823ebbcd4b9344eda1b36a59237f1fe76bc2215e9390a5c282840b2ca06ab",
+      "type": "address"
+    },
+    {
+      "aad": "tabripple/v2|acc_01J9ZK3Q7R|history|hi.8e6b39b0a33c36c0d89bc1a882f90445|3",
+      "account": "acc_01J9ZK3Q7R",
+      "epoch": 3,
+      "epochKey": "a8201d31b6f0d3f4fa311c0d51841cd0f78464fadadd62e792d8576d5488b254",
+      "id": "hi.8e6b39b0a33c36c0d89bc1a882f90445",
+      "json": "{\"schema\":2,\"readMin\":2,\"writeMin\":2,\"rec\":{\"url\":\"https://news.example.kr/기사/123\",\"title\":\"오늘의 뉴스 — 요약\",\"visits\":[1800000000000]}}",
+      "nonce": "d1ad0c148e254dda9f8c312f",
+      "padBlock": 64,
+      "paddedLength": 192,
+      "sealed": "d1ad0c148e254dda9f8c312f36e15c4a78728f36aafc9002423061130ef5ec63dd97ca5efe341883a66c662032d105b12fae1ab067bf72c6b929dbbce013fd996e0d5fee55c93471ab12278085fe8e90228443e2abceeea1ae392bee9ad6f680f27d19eb278cd1004c8919aadc09178a16fafc48e45ab117b7ec8cfe16dc2325e5ebf6fb529c3b9600de464f1001bba427ac1ff748a4a667cde060edf9b5ad440415862907adfcb844327c482bebcec8cce080814952c9b6bc1de48d29dc354b734d43d8516bae2c7e51d32e305837210952e0854aaed321f3f4e470",
+      "type": "history"
+    },
+    {
+      "aad": "tabripple/v2|acc_other|setting|st.freezeAfterMinutes|12345",
+      "account": "acc_other",
+      "epoch": 12345,
+      "epochKey": "8422d3368a09f14dde767cc0d69326dcc42702048e842b5c76b64bc81f00f3d3",
+      "id": "st.freezeAfterMinutes",
+      "json": "{\"schema\":2,\"readMin\":2,\"writeMin\":2,\"rec\":{\"value\":30}}",
+      "nonce": "89a913db73e33f743d777ad0",
+      "padBlock": 64,
+      "paddedLength": 64,
+      "sealed": "89a913db73e33f743d777ad0469b837961a7ce97ce3df71062edf55e7b181615fa6ad631056b32f480c74415e2166e74892f374478e9f6ed16109c70ccd234e91b47518da1a52d32257d8778b89b0c7f663599b7b15d58868b55e63e",
+      "type": "setting"
+    }
+  ],
+  "tamper": [
+    {
+      "field": "account",
+      "value": "acc_01J9ZK3Q7S"
+    },
+    {
+      "field": "type",
+      "value": "archive"
+    },
+    {
+      "field": "id",
+      "value": "bm.6f1c0e9a-2b4d-4c3e-9f10-1a2b3c4d5e60"
+    },
+    {
+      "field": "epoch",
+      "value": 2
+    },
+    {
+      "field": "epochKey",
+      "value": "8422d3368a09f14dde767cc0d69326dcc42702048e842b5c76b64bc81f00f3d3"
+    },
+    {
+      "field": "sealedFlipByte",
+      "value": 20
+    },
+    {
+      "field": "sealedTruncate",
+      "value": 27
+    }
+  ]
+}

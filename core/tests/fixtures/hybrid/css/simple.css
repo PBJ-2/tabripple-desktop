@@ -1,0 +1,15 @@
+@import url(reset.css);
+/* 글꼴은 data: 주소로 박혀 있다(`__FONT_DATA__`는 시험이 채운다): 동결 때 네트워크로 받지 않아도 CSS 안에 글꼴이 있는 페이지 */
+@font-face{font-family:"Familjen";src:url(__FONT_DATA__) format("woff2");font-weight:400 700;font-display:swap}
+:root{--bg:#f8fafc;--ink:#0f172a;--mut:#64748b;--line:#e2e8f0;--acc:#2563eb}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+.top{display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line);font-family:Familjen,sans-serif;font-weight:700;font-size:22px}
+.hero{height:160px;background:#1e293b url(../img/hero.png) center/cover;color:#fff;display:flex;align-items:flex-end;padding:20px;font:700 36px Familjen,sans-serif}
+main{max-width:900px;margin:24px auto;padding:0 24px}
+h2{font:700 22px Familjen,sans-serif;margin:24px 0 8px}
+p{margin:0 0 10px}
+table{border-collapse:collapse;width:100%}th,td{border:1px solid var(--line);padding:6px 10px;text-align:left}th{background:#eef2ff}
+.pic{display:flex;gap:16px;align-items:center}
+.pic img{border-radius:8px}
+details{background:#fef9c3;border-radius:8px;padding:8px 12px;margin-top:12px}
+.tall{height:1400px;background:linear-gradient(#fff,#e0e7ff);margin-top:24px;border-radius:12px;padding:16px}

@@ -1,0 +1,43 @@
+<!doctype html><meta charset="utf-8"><title>Shown while captured</title>
+<style>body{margin:0;padding-top:30px;font:16px/1.5 sans-serif}header{position:fixed;top:0;left:0;right:0;height:30px;background:#eee}.row{height:100px;border-bottom:1px solid #ccc;padding:10px}</style>
+<header>header</header>
+<div id="rows"></div>
+<script>
+// A long page with a fixed header that, like a carousel going back to its first slide, acts on every resize.
+// Each resize it handled after `__hold` is kept in `__resizes` as [innerWidth, innerHeight, isTrusted].
+let h = '';
+for (let i = 0; i < 60; i++) h += '<div class="row">row ' + i + '</div>';
+document.getElementById('rows').innerHTML = h;
+window.__resizes = null;
+addEventListener('resize', (e) => { if (window.__resizes) __resizes.push([innerWidth, innerHeight, e.isTrusted]); });
+// The window size when the tab came back to the front.
+window.__shownAt = null;
+document.addEventListener('visibilitychange', () => { if (!document.hidden && !__shownAt) __shownAt = [innerWidth, innerHeight]; });
+// `__hold(ms)`: once the capture marks the fixed header, watches the window size through a message loop (a hidden tab does not throttle it as it
+// throttles timers). Chromium sets the view to 1x1 at the start of each beyond-viewport shot; at the second shot the page calls the `__inflight`
+// binding and keeps the main thread busy for `ms` ms, so the shot is still in flight when the tab is brought to the front.
+window.__hold = (ms) => {
+  window.__resizes = [];
+  window.__blocked = false;
+  const mo = new MutationObserver((recs) => {
+    if (!recs.some((r) => r.attributeName && r.attributeName.startsWith('data-tr-pin-'))) return;
+    mo.disconnect();
+    const ch = new MessageChannel(), t0 = Date.now();
+    let tiny = false, shots = 0;
+    ch.port1.onmessage = () => {
+      const now = innerWidth === 1;
+      if (now && !tiny && ++shots === 2) {
+        __inflight('');
+        const b = Date.now();
+        while (Date.now() - b < ms) {}
+        window.__blocked = true;
+        return;
+      }
+      tiny = now;
+      if (Date.now() - t0 < 10000) ch.port2.postMessage(0);
+    };
+    ch.port2.postMessage(0);
+  });
+  mo.observe(document.body, { attributes: true, subtree: true });
+};
+</script>

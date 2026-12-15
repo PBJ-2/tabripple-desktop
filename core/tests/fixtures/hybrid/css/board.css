@@ -1,0 +1,16 @@
+@import url(reset.css);
+@font-face{font-family:"Familjen";src:url(../Familjen-Latin.woff2) format("woff2");font-weight:400 700;font-display:swap}
+:root{--bg:#f8fafc;--ink:#0f172a;--mut:#64748b;--line:#e2e8f0;--acc:#2563eb}
+body{background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,sans-serif}
+.top{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;height:56px;padding:0 24px;background:#fff;border-bottom:1px solid var(--line);font-family:Familjen,sans-serif;font-weight:700;font-size:20px}
+.top svg{width:28px;height:28px;fill:var(--acc)}
+.hero{height:200px;background:#1e293b url(../img/hero.png) center/cover;color:#fff;display:flex;align-items:flex-end;padding:24px;font:700 40px Familjen,sans-serif;text-shadow:0 2px 12px rgba(0,0,0,.5)}
+.wrap{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:24px;max-width:1200px;margin:24px auto;padding:0 24px}
+.row{display:grid;grid-template-columns:96px 1fr 150px;gap:16px;align-items:center;padding:12px;background:#fff;border:1px solid var(--line);border-radius:12px;margin-bottom:10px}
+.row img{width:96px;height:72px;border-radius:8px;object-fit:cover;background:#cbd5e1}
+.row h3{margin:0 0 4px;font:600 17px system-ui,sans-serif}
+.row .meta{color:var(--mut);font-size:13px}
+.pane{height:360px;overflow:auto;background:#fff;border:1px solid var(--line);border-radius:12px;padding:8px 14px}
+.pane li{padding:8px 0;border-bottom:1px dashed var(--line)}
+.side h2{font:700 18px Familjen,sans-serif;margin:0 0 8px}
+.search{display:flex;gap:8px;margin:12px 0}.search input{flex:1;height:36px;padding:0 10px;border:1px solid var(--line);border-radius:8px}

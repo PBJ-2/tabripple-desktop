@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>shared worker</title>
+<body>a shared worker from a fixed script address
+<script>
+// 공유 워커가 보낸 첫 메시지(안 오면 null). 시험이 `__s`를 읽는다.
+window.__s = null;
+const w = new SharedWorker('/shared-worker.js');
+w.port.onmessage = (e) => (window.__s = e.data);
+w.onerror = () => (window.__s = 'error');
+w.port.start();
+</script>

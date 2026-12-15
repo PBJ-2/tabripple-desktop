@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>worker-cross</title>
+<body style="margin:0"><p>cross-site iframe that starts a worker</p>
+<script>
+window.__f = [];
+addEventListener('message', (e) => { if (String(e.data).startsWith('worker:')) window.__f.push(e.data); });
+</script>
+<iframe id="f" src="http://localhost:__PORT__/worker-inner.html" style="display:block;width:400px;height:100px;border:0"></iframe>

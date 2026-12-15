@@ -1,0 +1,15 @@
+# build output
+target/
+bundle/
+dist/
+app/vendor/cef-dll-sys/
+
+# logs and local helper files
+*.log
+warm.*
+.DS_Store
+__pycache__/
+*.pyc
+
+# release artifacts
+*.dmg

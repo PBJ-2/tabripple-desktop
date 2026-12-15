@@ -1,0 +1,48 @@
+<!doctype html><meta charset="utf-8"><title>rows</title>
+<style>
+body{margin:0}.sp{height:1500px;background:#eef;font:40px sans-serif;padding:20px;box-sizing:border-box}
+ul{margin:0;padding:0;list-style:none}
+li{position:absolute;left:0;width:700px;height:60px;background:#fff}
+li span{position:absolute;left:10px;top:14px;font:22px sans-serif}
+li button{position:absolute;top:10px;width:110px;height:40px;font:20px sans-serif}
+li .del{left:120px}li .star{left:260px}
+</style>
+<script>
+// 시험용 목록: 같은 이름의 단추(Delete·Star)가 줄마다 있다. 카운터는 `window.R`(어느 줄에서 눌렸는지를 적는다).
+// 두 번째 불러오기부터(`k` 질의 값별로 기억) `ins=1`이면 맨 위에 새 줄 X가 끼어 모든 줄이 한 칸 아래로 밀린다.
+window.R = { del: [], star: [] };
+function hit(kind, row) { R[kind].push(row); document.title = 'R:' + JSON.stringify(R); }
+const P = new URLSearchParams(location.search);
+const key = 'seen-' + (P.get('k') || 'x');
+const later = localStorage.getItem(key) === '1';
+localStorage.setItem(key, '1');
+addEventListener('DOMContentLoaded', () => {
+  const ul = document.getElementById('rows');
+  if (later && P.get('ins')) {
+    const li = document.createElement('li');
+    li.innerHTML = '<span>Item X</span><button class="del" onclick="hit(\'del\',\'X\')">Delete</button><button class="star" onclick="hit(\'star\',\'X\')">Star</button>';
+    ul.insertBefore(li, ul.firstElementChild);
+  }
+  // `one=1`이면 줄이 A 하나뿐이다(Delete·Star가 페이지에 하나씩). 두 번째 불러오기에서 `swap=1`이면 A가 사라지고 그 자리에 B만 남는다
+  if (P.get('one')) while (ul.children.length > 1) ul.lastElementChild.remove();
+  if (later && P.get('swap')) ul.firstElementChild.innerHTML = '<span>Item B</span><button class="del" onclick="hit(\'del\',\'B\')">Delete</button><button class="star" onclick="hit(\'star\',\'B\')">Star</button>';
+  // `key=1`이면 줄마다 레코드 키(`data-id`)를 단다
+  if (P.get('key')) for (const li of ul.children) li.setAttribute('data-id', 'order-' + li.querySelector('span').textContent.slice(-1));
+  // `idx=1`이면 줄마다 자리 번호(`data-index`)를 단다: 줄이 끼어들면 번호가 다른 줄로 옮겨 간다
+  // `twin=1`이면 줄 B가 A와 글자가 똑같다(같은 알림 둘). 두 번째 불러오기에서 `gone=1`이면 B(둘째 줄)가 사라진다
+  if (P.get('twin')) {
+    const b = ul.children[later && P.get('ins') ? 2 : 1];
+    b.querySelector('span').textContent = 'Item A';
+    if (later && P.get('gone')) b.remove();
+  }
+  [...ul.children].forEach((li, i) => { li.style.top = (1500 + 60 * i) + 'px'; if (P.get('idx')) li.setAttribute('data-index', String(i)); });
+});
+</script>
+<div class="sp">rows</div>
+<!--split-->
+<ul id="rows">
+<li style="top:1500px"><span>Item A</span><button class="del" onclick="hit('del','A')">Delete</button><button class="star" onclick="hit('star','A')">Star</button></li>
+<li style="top:1560px"><span>Item B</span><button class="del" onclick="hit('del','B')">Delete</button><button class="star" onclick="hit('star','B')">Star</button></li>
+<li style="top:1620px"><span>Item C</span><button class="del" onclick="hit('del','C')">Delete</button><button class="star" onclick="hit('star','C')">Star</button></li>
+</ul>
+<div style="height:1200px"></div>

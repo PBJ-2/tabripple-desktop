@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>late-form</title>
+<body style="margin:0"><p>a page with one text box (empty at first)</p>
+<input id="t" style="width:300px;height:30px">
+<script>
+// ?mb=N: 렌더러 메모리를 N MB 더 쓴다(메모리 측정 시험이 실제 페이지의 무게를 흉내 낸다)
+{ const m = Number(new URLSearchParams(location.search).get('mb')); if (m) { window.__hog = new Uint8Array(m << 20); for (let i = 0; i < __hog.length; i += 4096) __hog[i] = 1; } }
+</script>

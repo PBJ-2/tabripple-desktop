@@ -1,0 +1,62 @@
+{
+  "description": "Join proofs (design 4.5/4.6): HKDF-SHA256 with no salt, UTF-8 info, 32-byte output. Verifier = SHA-256(auth). All byte values are hex.",
+  "pairInfo": "tabripple-sync v2 pair auth",
+  "pairing": [
+    {
+      "auth": "2a39c4cde5f5aaeeab8e8ce5ef374b8cfe6d66a135e49524dd14b034b16ff12d",
+      "secret": "164ae767bce453a99db7a9c3ec57ad9bab816e5412d5ff1b0bdbf35d22899290",
+      "verifier": "359e385ba5bd56b43d8f0b1034bbdd685341f4d8f0f4094bd2e6bd9a25f05c27"
+    },
+    {
+      "auth": "4e423bfac368373edace4273cdf61e503f6b47ea5c02f29aff2ecc38c4c4cf3c",
+      "secret": "515989acb586ab7f76e7ec6044b75d5db1f9ac1c82f1657d12549b685d0b161f",
+      "verifier": "462abb104ad7d9c10d6edc20b6f33646d29146302962a34852deed64b88ed581"
+    }
+  ],
+  "recovery": [
+    {
+      "auth": "c9534d7b038e58320269e43eebc45833408648b733a4e88327387f4985cb1aef",
+      "key": "00000000000000000000000000000000",
+      "verifier": "8b68cb3b87086fac08d23724f4e977e9b77760c0e7fa976b6434114d8bc2d69c"
+    },
+    {
+      "auth": "b7769504ca1569c47ee4847cc96877adac93a9368cf9546fa277e0adfc2ff04e",
+      "key": "ffffffffffffffffffffffffffffffff",
+      "verifier": "70ccc59c8702a1c89e4f85e38dd2556eab51b2ab5199655f437a86230828c09b"
+    },
+    {
+      "auth": "e2576a9f110fca8e99437082299c294bf46cef59fe545e29a50ce6c5a29bc998",
+      "key": "439ca6b75fbe7b086f20e326b7009179",
+      "verifier": "327cd1040f22b13885d33451683e2b5d4b9488c170a3c00aa99bbe8b02ce0283"
+    },
+    {
+      "auth": "9c226aa1222da578ed78ca109ae804c0d90dd6c2fbbc67e60a1d30901caf2d25",
+      "key": "42f206b5e3896cb034b3180e6248c3dd",
+      "verifier": "039a26902d7fb099e39de745569dbc468949962d0e3bc399c8c30ea74d8878d9"
+    }
+  ],
+  "recoveryInfo": "tabripple-sync v2 recovery auth",
+  "rejoin": [
+    {
+      "auth": "cccf7ae7abd1b720500b0d4917af56c23d23be757cddb16df440167a4677f486",
+      "epochKey": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "verifier": "325deeb45a2e53062b96c443d3e1cce0832789ba155cd9404812d7ee8ae6ea14"
+    }
+  ],
+  "replace": [
+    {
+      "deviceSecret": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+      "auth": "1088d9510c698ae7a9c64e7c35e113e87478d9ed7cce534aee1f4efd4c05312d",
+      "verifier": "0e0e5a6138ccc55dccb22d2ba4a4a360c0ed2b587faca29a705790a18f1c0c4b"
+    }
+  ],
+  "replaceInfo": "tabripple-sync v2 replace auth",
+  "rejoinInfo": "tabripple-sync v2 rejoin auth",
+  "rejoinRequest": {
+    "accountId": "11111111-1111-4111-8111-111111111111",
+    "deviceId": "22222222-2222-4222-8222-222222222222",
+    "mac": "226fafa24eb0cdfcf8a64dad1840594520cccd82adabaff44e9a3cbec85fdbbe",
+    "macInfo": "tabripple-sync v2 rejoin request mac",
+    "publicKey": "202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f"
+  }
+}

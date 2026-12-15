@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><title>ajax-submit</title>
+<body style="margin:0"><p>ajax form</p>
+<form id="f"><input id="i" style="width:300px;height:30px"><button id="sb" type="submit" style="width:80px;height:30px">send</button></form>
+<p id="s">idle</p>
+<script>
+  // 전송을 가로채 AJAX로 보내는 폼. 서버가 없어 요청은 실패하고, 입력은 그대로 남으며 주소도 바뀌지 않는다
+  document.getElementById('f').addEventListener('submit', (e) => {
+    e.preventDefault();
+    fetch('http://127.0.0.1:1/save', { method: 'POST', body: document.getElementById('i').value })
+      .then(() => { document.getElementById('s').textContent = 'ok'; })
+      .catch(() => { document.getElementById('s').textContent = 'failed'; });
+  });
+</script>

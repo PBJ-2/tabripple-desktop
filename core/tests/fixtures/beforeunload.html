@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>unload guard</title>
+<body style="margin:0"><p style="font:32px sans-serif">page with a beforeunload prompt</p>
+<script>
+  // 닫으려 하면 이탈 확인 창이 뜬다(사용자가 한 번이라도 눌러 봤을 때만 크로미움이 창을 띄운다)
+  addEventListener('beforeunload', (e) => { e.preventDefault(); e.returnValue = 'leave?'; });
+</script>

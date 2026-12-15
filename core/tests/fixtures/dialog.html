@@ -1,0 +1,42 @@
+<!doctype html><meta charset="utf-8"><title>dialog</title>
+<style>
+body{margin:0}.b{height:300px;font:40px sans-serif;padding:20px;box-sizing:border-box}
+.a{position:absolute;left:40px;width:220px;height:40px;box-sizing:border-box;font:22px sans-serif;display:block;padding:4px 10px;background:#fff;border:2px solid #333}
+</style>
+<script>
+// 시험용 대화 상자(로그아웃 확인 같은 것)와 로그인 양식: 카운터는 `window.R`. 단추는 `controls.html`처럼 문서 좌표에 놓여 `at(top)`으로 누른다.
+// 두 번째 불러오기부터(`k` 질의 값별로 기억) `nodlg=1`이면 대화 상자 표지가 없어지고, `sub=1`이면 상자 안 "취소"가 양식의 전송 단추가 된다.
+// `unsub=1`이면 "로그인"이 일반 단추(type=button)가 되고, `otherform=1`이면 "로그인"이 다른 양식(`f`)에 딸린다. "로그인"이 눌린 수는 `lbtn`
+window.R = { cancel: 0, trust: 0, logout: 0, order: 0, out: 0, login: 0, lbtn: 0 };
+function bump(k) { R[k]++; document.title = 'R:' + JSON.stringify(R); }
+const P = new URLSearchParams(location.search);
+const key = 'seen-' + (P.get('k') || 'x');
+const later = localStorage.getItem(key) === '1';
+localStorage.setItem(key, '1');
+addEventListener('DOMContentLoaded', () => {
+  if (!later) return;
+  if (P.get('nodlg')) { const d = document.getElementById('dlg'); d.removeAttribute('role'); d.removeAttribute('aria-modal'); }
+  if (P.get('sub')) { const c = document.getElementById('cancel'); c.removeAttribute('type'); document.getElementById('f').appendChild(c); }
+  if (P.get('unsub')) document.getElementById('lbtn').type = 'button';
+  if (P.get('otherform')) document.getElementById('lbtn').setAttribute('form', 'f');
+});
+</script>
+<h1 style="font:48px sans-serif;margin:0">Dialog</h1>
+<div class="b" style="background:#fdd">block 0</div><div class="b" style="background:#dfd">block 1</div><div class="b" style="background:#ddf">block 2</div>
+<div class="b" style="background:#ffd">block 3</div><div class="b" style="background:#fdf">block 4</div><div class="b" style="background:#dff">block 5</div>
+<div class="b" style="background:#eee">block 6</div><div class="b" style="background:#fed">block 7</div><div class="b" style="background:#def">block 8</div>
+<div class="b" style="background:#efd">block 9</div><div class="b" style="background:#edf">block 10</div><div class="b" style="background:#fde">block 11</div>
+<!--split-->
+<div id="dlg" role="dialog" aria-modal="true" aria-label="이 브라우저에서 로그아웃하시겠습니까?">
+<button type="button" class="a" style="top:1510px" onclick="bump('trust')">신뢰 및 로그아웃</button>
+<button type="button" id="cancel" class="a" style="top:1570px" onclick="bump('cancel')">취소</button>
+<button type="button" class="a" style="top:1630px" onclick="bump('logout')">로그아웃</button>
+<button type="button" class="a" style="top:1690px" onclick="bump('order')">주문 취소</button>
+<form id="f" onsubmit="return false"></form>
+</div>
+<button type="button" class="a" style="top:1750px" onclick="bump('out')">Cancel</button>
+<form id="login" onsubmit="bump('login');R.sent=[document.getElementById('u').value,document.getElementById('p').value];return false">
+<input id="u" name="u" class="a" placeholder="Account" style="top:1810px">
+<input id="p" name="p" type="password" class="a" placeholder="Pass" style="top:1870px">
+<button id="lbtn" class="a" style="top:1930px" onclick="bump('lbtn')">로그인</button>
+</form>

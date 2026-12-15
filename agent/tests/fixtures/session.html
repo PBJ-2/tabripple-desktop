@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Research notes</title>
+<body><h1>Research notes</h1>
+<p>Notes an agent reads, follows and searches during a long session.</p>
+<label>Search <input id="q" type="search"></label>
+<p><a id="next" href="page2.html">Next page</a> <a id="pop" target="_blank" href="page2.html?pop">Open details</a></p>
+<ul id="list"></ul>
+<script>
+const ul = document.getElementById('list');
+for (let i = 0; i < 400; i++) { const li = document.createElement('li'); li.innerHTML = '<a href="page2.html?item=' + i + '">Item ' + i + '</a> lorem ipsum dolor sit amet ' + i; ul.append(li); }
+window.cache = new Array(50000).fill(0).map((_, i) => 'row-' + i);
+</script>

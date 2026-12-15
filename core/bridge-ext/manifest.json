@@ -1,0 +1,9 @@
+{
+  "manifest_version": 3,
+  "name": "TabRipple Session Bridge",
+  "version": "1.0",
+  "description": "Lets TabRipple Desktop pin tabs and read and restore tab groups when it restores a session, fill the History menu with recently closed and recently visited pages, and keep bookmarks in step with your other devices when you turn that on. It does not touch pages and sends nothing over the network.",
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAss51LlJfaG0GQqmIUadW1rouVzclhlRM1myaGJOodGsDti5WJVv+b6O4Lux3FY5kU/i3491BSirdpHQ2KQlGtzsxXKy28T+bpOeBfAUETurlDNFMo2X0SGqkyj8GmkiwYxR94p7faBt3I1usTPJK674BJwpXRmr82D+e2WjOFb/SVN1qOAVbSWpUe4SeqdBMZyi9DaIJ10m7khN7q45Gemlvrt3d6MKb473J0lQBSh+r8J9RfUT04vSie7j61o/oQVDPGIkZo92GGFrC7TeQOly6pCQVpaXk+VWs++rRm4hdapo0GaGfYBsagdaxjkkrhDp4LkLMJ/eHBdNUd62OUwIDAQAB",
+  "permissions": ["tabs", "tabGroups", "debugger", "sessions", "history", "bookmarks"],
+  "background": { "service_worker": "bridge.js" }
+}

@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><title>Implicit</title>
+<body style="margin:0;font:16px sans-serif">
+<!-- implicit.html와 같은 모양, 막히는 주소만 file: 이다(allow_local_urls를 끈 설정에서 암묵적 제출이 막히는지 본다) -->
+<form id="f1" action="result.html" method="get"><input id="q1" name="q" aria-label="Q1"><button type="submit" formaction="file:///tmp/tra-blocked-1">Go 1</button></form>
+<form id="f3" action="result.html" method="get"><input id="q3" name="q" aria-label="Q3"><button type="button">Plain</button><button formaction="file:///tmp/tra-blocked-3">Second 3</button></form>
+<form id="f4" action="result.html" method="get"><button type="submit" formaction="result.html?x=1">Good first</button><input id="q4" name="q" aria-label="Q4"><button formaction="file:///tmp/tra-blocked-4">Later 4</button></form>
+<button form="f5" formaction="file:///tmp/tra-blocked-5">Assoc 5</button>
+<form id="f5" action="result.html" method="get"><input id="q5" name="q" aria-label="Q5"></form>
+<form id="f6" action="file:///tmp/tra-blocked-6" method="get"><input id="q6" name="q" aria-label="Q6"><input name="action" value="x"></form>
+<form id="f2" action="file:///tmp/tra-blocked-2"><input id="q2" name="q" aria-label="Q2"></form>
+<form id="f8" action="result.html" method="get"><input id="q8" name="q" aria-label="Q8"><input type="image" alt="Img 8" formaction="file:///tmp/tra-blocked-8"><button type="submit">Later 8</button></form>
+<form id="f7" action="result.html" method="get"><input id="q7" name="q" aria-label="Q7"><button type="submit">Go 7</button></form>

@@ -1,0 +1,24 @@
+<!doctype html><meta charset="utf-8"><title>Sticky table</title>
+<style>
+html,body{margin:0;font:16px/1.4 sans-serif}
+header{position:fixed;top:0;left:0;right:0;height:90px;background:#135;color:#fff;font-size:30px;padding:0 20px;z-index:5;display:flex;align-items:center}
+header.small{height:44px;font-size:18px;background:#246}
+#prog{position:fixed;top:0;left:0;height:6px;background:#f50;z-index:6;width:0}
+#top{position:fixed;right:20px;bottom:20px;width:56px;height:56px;border-radius:28px;background:#d22;color:#fff;display:none;align-items:center;justify-content:center;z-index:6}
+#top.on{display:flex}
+main{padding:100px 20px 0}
+p{height:120px;margin:0 0 10px;background:#eef;border:1px solid #99c}
+table{border-collapse:collapse;width:600px;margin:20px 0}
+th{position:sticky;top:44px;background:#fd4;padding:8px;border:1px solid #333}
+td{padding:8px;border:1px solid #999;height:30px}
+</style>
+<header id="h">Site title</header><div id="prog"></div><a id="top" href="#">top</a>
+<main id="m"></main>
+<script>
+const m=document.getElementById('m');for(let i=0;i<8;i++){const p=document.createElement('p');p.textContent='para '+i;m.append(p)}
+const t=document.createElement('table');t.innerHTML='<thead><tr><th>Name</th><th>Value</th><th>Note</th></tr></thead><tbody>'+Array.from({length:80},(_,i)=>`<tr><td>r${i}</td><td>${i*7}</td><td>n</td></tr>`).join('')+'</tbody>';m.append(t);
+for(let i=8;i<20;i++){const p=document.createElement('p');p.textContent='para '+i;m.append(p)}
+const upd=()=>{document.getElementById('h').classList.toggle('small',scrollY>50);document.getElementById('top').classList.toggle('on',scrollY>600);
+ document.getElementById('prog').style.width=(100*scrollY/(document.documentElement.scrollHeight-innerHeight))+'%'};
+addEventListener('scroll',upd,{passive:true});upd();
+</script>

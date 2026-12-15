@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Simple page</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="css/simple.css">
+<style>.note{background:#dbeafe;color:#1e3a8a;border-radius:8px;padding:8px 12px;margin:12px 0}</style>
+<script>document.documentElement.dataset.ready = '1';</script>
+</head><body>
+<header class="top">Simple board <a href="plain.html" style="margin-left:auto;font-size:15px">plain page</a></header>
+<section class="hero">Welcome 한글 제목</section>
+<main>
+<h2>Overview</h2>
+<p>Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. 한글 문단도 함께 섞여 있습니다.</p>
+<div class="note">A note box with <b>bold</b>, <i>italic</i> and <code>code</code>.</div>
+<div class="pic"><img src="img/t0.png" width="160" height="120" alt="first"><img src="img/t1.png" width="160" height="120" alt="second"><picture><source media="(min-width:600px)" srcset="img/t2.png"><img src="img/t3.png" width="160" height="120" alt="third"></picture></div>
+<h2>Table</h2>
+<table><thead><tr><th>Option</th><th>Default</th><th>Notes</th></tr></thead><tbody>
+<tr><td>alpha</td><td>1</td><td>first option</td></tr><tr><td>beta</td><td>2</td><td>second option</td></tr><tr><td>gamma</td><td>3</td><td>third option</td></tr></tbody></table>
+<details open><summary>More details</summary><p>Details are open at freeze time.</p></details>
+<form action="/search" method="post" style="margin-top:12px"><input name="q" value="typed query" style="height:32px;padding:0 10px"> <button type="button">Go</button></form>
+<div class="tall">A tall block so the page is longer than the viewport.</div>
+</main>
+</body></html>

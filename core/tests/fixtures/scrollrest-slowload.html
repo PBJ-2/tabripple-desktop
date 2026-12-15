@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>slow load</title>
+<!-- 첫 로드는 곧바로 그려지고, 다시 불러오면(되살림) 본문 앞의 스크립트가 `ms` ms 동안 파서를 붙든다: 문서가 오래 불러와지는 느린 연결의 페이지. -->
+<script>
+  const n = +(sessionStorage.getItem('n') || 0);
+  sessionStorage.setItem('n', String(n + 1));
+  const ms = +(new URLSearchParams(location.search).get('ms') || 12000);
+  if (n > 0) document.write('<script src="slow-sink?ms=' + ms + '"><\/script>');
+</script>
+<body style="margin:0"><h1 id="top" style="margin:0;height:80px">slow load page</h1>
+<script>document.write(Array.from({ length: 300 }, (_, i) => '<p style="margin:0;height:40px">row ' + i + '</p>').join(''));</script>

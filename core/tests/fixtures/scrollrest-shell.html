@@ -1,0 +1,23 @@
+<!doctype html><meta charset="utf-8"><title>app shell</title>
+<!-- 문서는 스크롤되지 않고 안쪽이 스크롤되는 앱 셸. mode=pane: 본문 칸(id 없는 main)이 스크롤, mode=body: body 자체가 스크롤(html은 overflow hidden).
+     vary=1: 칸의 앞 글자가 불러올 때마다 다르다(새 글이 위에 붙는 대화·소식 목록). -->
+<style>
+  html, body { height: 100%; margin: 0; }
+  html.bodyscroll { overflow: hidden; }
+  body.pane { overflow: hidden; }
+  body.bodyscroll { overflow: auto; }
+  #app { display: flex; height: 100%; }
+  nav { width: 160px; background: #eef; flex: none; }
+  main { flex: 1; overflow: auto; }
+  .row { height: 40px; margin: 0; }
+</style>
+<script>
+  const q = new URLSearchParams(location.search), mode = q.get('mode') || 'pane';
+  if (mode === 'body') document.documentElement.className = 'bodyscroll';
+  addEventListener('DOMContentLoaded', () => {
+    document.body.className = mode === 'body' ? 'bodyscroll' : 'pane';
+    const lead = q.get('vary') ? 'v' + Math.random().toString(36).slice(2) : '';
+    const rows = Array.from({ length: 300 }, (_, i) => '<p class="row">' + (i === 0 ? lead : '') + ' row ' + i + '</p>').join('');
+    document.body.innerHTML = mode === 'body' ? rows : '<div id="app"><nav>nav</nav><main>' + rows + '</main></div>';
+  });
+</script>

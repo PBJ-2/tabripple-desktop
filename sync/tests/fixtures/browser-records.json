@@ -1,0 +1,11 @@
+{
+  "description": "Sync v2 §5.6 payloads, using the desktop-generated crypto/record-id.json ID key and UUID device 10000000-0000-4000-8000-000000000001.",
+  "records": [
+    {"type":"bookmark","id":"bm.10000000-0000-4000-8000-000000000002","doc":{"schema":2,"readMin":2,"writeMin":2,"rec":{"kind":"bookmark","createdAt":1800000000000,"title":{"v":"Example","t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"},"url":{"v":"https://example.com/","t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"},"position":{"v":{"parent":"toolbar","order":"V"},"t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"}}}},
+    {"type":"history","id":"hi.5fb70c3f62c1b479288ce91593ad10d7","doc":{"schema":2,"readMin":2,"writeMin":2,"rec":{"page":"https://example.com/","url":{"v":"https://example.com/","t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"},"title":{"v":"Example","t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"},"slots":{"10000000-0000-4000-8000-000000000001":{"count":1,"visits":[1800000000000],"first":1800000000000,"t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"}}}}},
+    {"type":"historyClear","id":"hc.10000000-0000-4000-8000-000000000003","doc":{"schema":2,"readMin":2,"writeMin":2,"rec":{"id":"10000000-0000-4000-8000-000000000003","from":1799996400000,"to":1800000000000,"at":"001800000000000-00000-10000000-0000-4000-8000-000000000001","device":"10000000-0000-4000-8000-000000000001"}}},
+    {"type":"archive","id":"ar.10000000-0000-4000-8000-000000000004","doc":{"schema":2,"readMin":2,"writeMin":2,"rec":{"url":"https://example.com/","title":"Example","archivedAt":1800000000000,"device":"10000000-0000-4000-8000-000000000001","deleted":"001800000000000-00001-10000000-0000-4000-8000-000000000001"}}},
+    {"type":"siteList","id":"sl.cf0ee22d7377f5ebadc7d2a22b3e9fa4","doc":{"schema":2,"readMin":2,"writeMin":2,"rec":{"list":"neverFreeze","domain":"mail.google.com","on":{"v":true,"t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"}}}},
+    {"type":"setting","id":"st.search.engine","doc":{"schema":2,"readMin":2,"writeMin":2,"rec":{"key":"search.engine","value":{"v":"duckduckgo","t":"001800000000000-00000-10000000-0000-4000-8000-000000000001"}}}}
+  ]
+}

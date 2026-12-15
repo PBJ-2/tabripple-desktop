@@ -1,0 +1,13 @@
+@import url(reset.css);
+@font-face{font-family:Familjen;src:url(../Familjen-Latin.woff2) format("woff2");font-weight:400 700}
+:root{--ink:#111827;--bg:#fff;--side:#f3f4f6}
+body{background:var(--bg);color:var(--ink);font:16px/1.65 system-ui,sans-serif}
+.bar{position:sticky;top:0;height:52px;display:flex;align-items:center;gap:10px;padding:0 24px;background:#fff;border-bottom:1px solid #e5e7eb;font:700 18px Familjen,sans-serif;z-index:3}
+.bar span{font:12px ui-monospace,monospace;background:#e0e7ff;border-radius:6px;padding:2px 6px}
+.cols{display:grid;grid-template-columns:220px minmax(0,780px);gap:32px;max-width:1100px;margin:0 auto;padding:24px}
+nav{position:sticky;top:76px;align-self:start;display:flex;flex-direction:column;background:var(--side);border-radius:10px;padding:8px}
+nav a{padding:6px 10px;border-radius:6px}nav a.on{background:#c7d2fe;font-weight:600}
+h2{margin:28px 0 8px;font:700 24px Familjen,sans-serif}code{font:13px ui-monospace,monospace;background:#f1f5f9;padding:1px 5px;border-radius:4px}
+.codebox{max-height:220px;overflow:auto;background:#0f172a;color:#e2e8f0;border-radius:10px;padding:12px 16px;font:13px/1.5 ui-monospace,monospace}
+table{border-collapse:collapse;width:100%;margin:10px 0}th,td{border:1px solid #d1d5db;padding:6px 10px;text-align:left}th{background:#f9fafb}
+details{background:#fef9c3;border-radius:8px;padding:8px 12px}

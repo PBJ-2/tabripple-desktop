@@ -1,0 +1,10 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>popup opener</title>
+<h1>Opener</h1>
+<script>
+  // 로그인 팝업을 여는 쪽: 팝업이 보내는 메시지를 모은다
+  window.msgs = [];
+  addEventListener('message', (e) => msgs.push(e.data));
+  window.openLogin = () => { window.win = window.open('/popup-child.html', 'login', 'width=400,height=300'); return !!window.win; };
+</script>

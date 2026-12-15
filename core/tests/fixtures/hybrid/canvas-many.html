@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Many large canvases</title>
+<style>body{margin:0;font:14px system-ui}canvas{display:block;width:100px;height:100px}</style></head>
+<body><p>Small on screen, huge backing stores.</p>
+<canvas width="4000" height="4000"></canvas><canvas width="4000" height="4000"></canvas><canvas width="4000" height="4000"></canvas><canvas width="4000" height="4000"></canvas><canvas width="4000" height="4000"></canvas><canvas width="4000" height="4000"></canvas>
+<script>
+// 화면에서는 작지만 뒤쪽 저장 크기는 큰 캔버스들: 읽어 인코딩하면 렌더러가 오래 붙잡힌다
+for (const cv of document.querySelectorAll('canvas')) {
+  const c = cv.getContext('2d');
+  for (let i = 0; i < 400; i++) { c.fillStyle = 'hsl(' + (i * 37 % 360) + ',70%,60%)'; c.beginPath(); c.arc((i * 97) % 4000, (i * 53) % 4000, 40 + i % 90, 0, 7); c.fill(); }
+}
+</script></body></html>

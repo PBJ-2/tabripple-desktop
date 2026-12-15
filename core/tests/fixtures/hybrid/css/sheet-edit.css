@@ -1,0 +1,4 @@
+:root { --m: 40px; --c: #c00; }
+/* A shorthand written with var() and then partly overridden: the browser's own serialization of this rule leaves the other three margins empty. */
+.v { margin: var(--m); margin-top: 0; border: 3px solid var(--c); padding: 8px; }
+.hideme { color: #333; }

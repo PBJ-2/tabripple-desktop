@@ -1,0 +1,18 @@
+<!doctype html><meta charset="utf-8"><title>Many frames</title>
+<body style="margin:0;font:16px sans-serif"><p>Outer many-frames text</p>
+<div id="box"></div>
+<script>
+// 글 없는 iframe 45개 뒤에 글 있는 iframe 하나
+const box = document.getElementById('box');
+for (let i = 0; i < 45; i++) {
+  const f = document.createElement('iframe');
+  f.style.cssText = 'width:20px;height:20px;border:0';
+  f.srcdoc = '';
+  box.append(f);
+}
+const last = document.createElement('iframe');
+last.style.cssText = 'width:200px;height:40px';
+last.title = 'Last frame';
+last.srcdoc = '<p>last frame text</p>';
+box.append(last);
+</script>

@@ -1,0 +1,43 @@
+<!doctype html>
+<html>
+<head>
+<title>Links</title>
+<base href="/docs/guide/">
+<base href="https://ignored.test/">
+</head>
+<body>
+<a href="intro.html">Intro</a>
+<a href="intro.html">Intro</a>
+<a href="intro.html">  Intro  </a>
+<a href="intro.html">Intro again with another label</a>
+<a href="../ref/api.html?x=1&amp;y=2#top">API</a>
+<a href="/abs/path">Absolute path</a>
+<a href="https://other.test:8443/p?q=한글">Other host</a>
+<a href="//cdn.test/x">Protocol relative</a>
+<a href="mailto:me@example.test?subject=Hi">Mail</a>
+<a href="tel:+821012345678">Call</a>
+<a href="#section">Same page fragment</a>
+<a href="">Empty href</a>
+<a href="   ">Blank href</a>
+<a href="javascript:alert(1)">Script</a>
+<a href="JavaScript:alert(2)">Script upper</a>
+<a href="data:text/html,hi">Data</a>
+<a href="ftp://files.test/x">FTP</a>
+<a href="file:///etc/passwd">File</a>
+<a href="https://[::1">Broken URL</a>
+<a name="anchor-only">No href</a>
+<a href="https://example.test/guide/#frag">Same document with fragment</a>
+<a href="https://example.test/guide/">Same document without fragment</a>
+<a href="https://example.test/hidden" hidden>Hidden attr</a>
+<div style="display:none"><a href="https://example.test/none">In display none</a></div>
+<a href="https://example.test/vis" style="visibility:hidden">Visibility hidden</a>
+<template><a href="https://example.test/template">In template</a></template>
+<a href="https://example.test/label-aria" aria-label="Aria label wins">Visible text</a>
+<a href="https://example.test/label-img"><img src="i.png" alt="Image label"></a>
+<a href="https://example.test/label-title" title="Title fallback"></a>
+<map name="m"><area href="/area" alt="Area link" shape="rect" coords="0,0,1,1"></map>
+<a href="https://example.test/multi">Line
+   one
+	two</a>
+</body>
+</html>

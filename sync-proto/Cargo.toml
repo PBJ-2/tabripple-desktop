@@ -1,0 +1,29 @@
+[package]
+name = "tabripple-sync-proto"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "동기화 2판의 암호와 전송 형식(설계 2.5). 데스크톱과 동기화 서버가 함께 쓴다."
+
+# 이 크레이트는 tabripple 저장소의 다른 워크스페이스에 속하지 않는 독립 크레이트다.
+[workspace]
+
+[dependencies]
+# 설계 4.2의 묶음. 모두 RustCrypto 계열이며 서로 같은 판(digest 0.11·aead 0.6·rand_core 0.10)에 맞춘다.
+# - hpke: RFC 9180 구현(rozbb/rust-hpke). 순수 Rust, RustCrypto 위에 서 있고 RFC 벡터 시험을 갖고 있다.
+#   x25519 기능은 DHKEM(X25519, HKDF-SHA256)과 HKDF-SHA256을, chacha 기능은 ChaCha20-Poly1305를 켠다.
+#   ML-KEM 등 쓰지 않는 기능은 끈다.
+hpke = { version = "0.15.2", default-features = false, features = ["alloc", "getrandom", "x25519", "chacha"] }
+aes-gcm = "0.11"
+hkdf = "0.13"
+hmac = "0.13"
+sha2 = "0.11"
+# 운영체제 CSPRNG(설계 4.2의 OsRng 자리)
+getrandom = "0.4"
+zeroize = "1"
+# 전송 형식(wire)의 JSON 직렬화
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+hex = "0.4"

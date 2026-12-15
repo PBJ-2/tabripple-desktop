@@ -1,0 +1,18 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Ticker</title>
+<style>body{margin:0;font:15px system-ui;background:#fff;color:#222}main{padding:24px;max-width:900px}
+@keyframes cycle{0%{background:#235}25%{background:#a42}50%{background:#2a6}75%{background:#da3}100%{background:#235}}
+@keyframes slide{from{transform:translateX(0)}to{transform:translateX(200px)}}
+#tick{position:relative;width:720px;height:96px;overflow:hidden;animation:cycle .37s steps(4) infinite}
+#tick i{position:absolute;left:0;top:24px;width:48px;height:48px;background:#fff;animation:slide .29s linear infinite}
+p{line-height:1.5}</style>
+</head>
+<body><main>
+<h1>Live score</h1>
+<!-- 끝없이 도는 애니메이션(돌아가는 광고·시계처럼): 복사본은 재료를 모은 순간의 값만 담고, 기준 화면은 그 뒤의 순간을 찍는다 -->
+<div id="tick"><i></i></div>
+<p>This paragraph does not change. The box above keeps cycling its colour and moving its bar, like a rotating banner or a clock.</p>
+<p>A copy taken at any instant shows a different moment from the reference screen taken a little later, so the comparison leaves the box out and judges the rest.</p>
+<p>Static text continues below so that the moving box is a small part of the screen.</p>
+</main>
+</body></html>

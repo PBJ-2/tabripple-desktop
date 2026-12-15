@@ -1,0 +1,41 @@
+<!doctype html><meta charset="utf-8"><title>sheets-like</title>
+<body style="margin:0;font:14px sans-serif">
+<!-- 문서를 스스로 저장하는 편집기(구글 스프레드시트처럼): 제목 칸과 수식 입력줄은 앱이 채우고, 칸 편집기에 친 글은 Enter로 확정해야 저장 대상이 된다 -->
+<input id="title" style="width:240px;height:28px">
+<div id="docs-save-indicator-badge" aria-label="Document status: Saved to Drive." style="height:20px">Saved to Drive</div>
+<div id="fbar" contenteditable="true" style="border:1px solid #888;height:30px;width:400px"></div>
+<div id="grid" tabindex="0" style="width:400px;height:200px;background:#eee">grid</div>
+<div id="cell" contenteditable="true" style="display:none;border:2px solid blue;width:160px;height:24px;position:absolute;left:20px;top:150px"></div>
+<script>
+  const q = new URLSearchParams(location.search);
+  // ?mb=N: 렌더러 메모리를 N MB 더 쓴다(메모리 측정 시험이 실제 페이지의 무게를 흉내 낸다)
+  if (q.get('mb')) { window.__hog = new Uint8Array(Number(q.get('mb')) << 20); for (let i = 0; i < __hog.length; i += 4096) __hog[i] = 1; }
+  const cells = { A1: 'hello' };
+  const badge = document.getElementById('docs-save-indicator-badge');
+  const fbar = document.getElementById('fbar'), cell = document.getElementById('cell');
+  document.getElementById('title').value = 'Budget 2026';
+  const show = () => { fbar.textContent = cells.A1 || ''; };
+  show();
+  const setBadge = (t) => { if (!q.has('quiet')) { badge.textContent = t; badge.setAttribute('aria-label', 'Document status: ' + t + '.'); } };
+  // 칸을 누르면 칸 편집기가 열린다. Enter로 확정하면 앱이 값을 쓰고 저장한다
+  // ?prefill: 칸 편집기가 칸의 지금 내용을 담고 열린다(진짜 시트처럼). ?addon: 다른 사이트의 부가 기능 창(iframe)이 문서 아래에 붙는다
+  document.getElementById('grid').addEventListener('click', () => { cell.style.display = 'block'; cell.textContent = q.has('prefill') ? (cells.A1 || '') : ''; cell.focus(); });
+  if (q.has('addon')) {
+    document.body.insertAdjacentHTML('beforeend', '<iframe id="addon" src="http://localhost:' + location.port + '/addon-frame.html" style="position:absolute;left:0;top:330px;width:400px;height:100px;border:0"></iframe>');
+  }
+  cell.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); commit(); } });
+  function commit() {
+    cells.A1 = cell.textContent;
+    cell.style.display = 'none';
+    cell.textContent = '';
+    show();
+    save();
+  }
+  // 저장 중에는 떠날 때 이탈 확인 처리기가 있고 표시가 "Saving…"이다. ?hang이면 저장이 끝나지 않는다(오프라인에서 쌓인 변경)
+  function save() {
+    setBadge('Saving...');
+    window.onbeforeunload = (e) => { e.preventDefault(); e.returnValue = ''; return ''; };
+    if (q.has('hang')) return;
+    fetch('/post-result', { method: 'POST', body: JSON.stringify(cells) }).then(() => { setBadge('Saved to Drive'); window.onbeforeunload = null; });
+  }
+</script>

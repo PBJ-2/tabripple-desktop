@@ -1,0 +1,17 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>link target</title>
+<body style="margin:0;font:20px/1.4 sans-serif">
+<!-- 처음 열 때(동결되는 페이지)와 다시 열 때(되살린 페이지) 같은 자리의 같은 주소 링크가 `target`만 다르다:
+     - tnamed: 처음 target="win1", 다시 열면 target 없음(같은 탭) → 다른 링크다(적은 target으로 만들어 누른다: 새 탭)
+     - tself: 처음 target="_self", 다시 열면 target 없음 → 같은 링크다(되살린 페이지의 링크를 누른다: 같은 탭)
+     - tsame: 처음과 다시 열 때 모두 target="win2" → 같은 링크다(되살린 페이지의 링크를 누른다: 새 탭) -->
+<script>
+const key = 'link-target' + location.search;
+const first = !localStorage.getItem(key);
+localStorage.setItem(key, '1');
+const link = (c, t) => '<p style="margin:20px"><a href="/ref-target?c=' + c + '"' + (t === null ? '' : ' target="' + t + '"') + '>' + c + ' link</a></p>';
+document.write(first ? link('tnamed', 'win1') + link('tself', '_self') + link('tsame', 'win2') : link('tnamed', null) + link('tself', null) + link('tsame', 'win2'));
+</script>
+<div style="height:1500px"></div>
+</body>

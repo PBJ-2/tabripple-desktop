@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><title>post form</title>
+<body style="margin:0"><h1>post form</h1>
+<!-- 결과 화면이 POST 응답 그대로인 양식, 그리고 POST 뒤 303으로 GET 화면에 보내는(PRG) 양식 -->
+<form method="post" action="/post-result"><input type="hidden" name="q" value="order-42"><button id="go" type="submit" style="width:200px;height:40px">pay</button></form>
+<!-- 결과 주소를 GET으로 열면 오류 응답을 주는 양식(되살릴 때 복사본으로 돌아오는 경우) -->
+<form method="post" action="/post-gone"><input type="hidden" name="q" value="gone-3"><button id="gone" type="submit" style="width:200px;height:40px">pay (result is POST only)</button></form>
+<!-- 결과 주소를 GET으로 열면 한참 뒤에 답하는 양식(되살리는 동안 사용자가 다른 곳으로 가는 경우) -->
+<form method="post" action="/post-slow"><input type="hidden" name="q" value="slow-5"><button id="slow" type="submit" style="width:200px;height:40px">pay (result is slow)</button></form>
+<form method="post" action="/prg"><input type="hidden" name="q" value="prg-7"><button id="prg" type="submit" style="width:200px;height:40px">pay and redirect</button></form>

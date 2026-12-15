@@ -1,0 +1,14 @@
+TabRipple Desktop
+Copyright 2026 The TabRipple Desktop Authors
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+It is built on, links or bundles third-party software under their own licenses.
+The attributions and license texts are in THIRD_PARTY_NOTICES.md. In short:
+
+  - Chromium (BSD-3-Clause) and the Chromium Embedded Framework (BSD-3-Clause).
+  - ego-lite (MIT, Copyright (c) 2026 CitroLabs): the agent layer design.
+  - rquickjs (MIT) and QuickJS (MIT); V8 (BSD-3-Clause); deno_core (MIT);
+    html5ever and markup5ever (MIT OR Apache-2.0).
+  - cssparser, selectors, dtoa-short and cooked-waker (MPL-2.0), used unmodified from crates.io.
+  - Familjen Grotesk (SIL Open Font License 1.1), a test fixture only.

@@ -1,0 +1,13 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Sheet</title>
+<style>body{margin:0;font:13px system-ui;background:#fff}.menu{height:36px;background:#f1f3f4;display:flex;gap:16px;align-items:center;padding:0 12px;border-bottom:1px solid #dadce0}.formula{height:28px;border-bottom:1px solid #dadce0;padding:4px 8px}canvas{display:block}</style></head>
+<body><div class="menu"><b>Budget</b><span>File</span><span>Edit</span><span>View</span></div><div class="formula">fx =SUM(B2:B40)</div>
+<canvas id="grid" width="1280" height="620"></canvas>
+<script>
+// 시트처럼 격자 전체를 캔버스에 그린다: 글자와 선이 모두 캔버스라 DOM 복사본으로는 검색·선택·갱신이 되지 않는 페이지
+const c = document.getElementById('grid').getContext('2d');
+c.strokeStyle = '#e1e3e6'; c.fillStyle = '#202124'; c.font = '13px system-ui';
+for (let y = 0; y < 620; y += 24) { c.beginPath(); c.moveTo(0, y + .5); c.lineTo(1280, y + .5); c.stroke(); }
+for (let x = 0; x < 1280; x += 110) { c.beginPath(); c.moveTo(x + .5, 0); c.lineTo(x + .5, 620); c.stroke(); }
+for (let r = 0; r < 25; r++) for (let k = 0; k < 11; k++) c.fillText(String(r * 11 + k), 6 + k * 110, 16 + r * 24);
+</script></body></html>

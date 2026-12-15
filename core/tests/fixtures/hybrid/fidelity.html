@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Copy fidelity</title>
+<link rel="stylesheet" href="css/fidelity-links.css">
+<style>
+@font-face { font-family: CssFamiljen; src: url(Familjen-Latin.woff2); }
+body { font: 18px/1.4 Helvetica, Arial, sans-serif; margin: 0; }
+header { position: fixed; top: 0; left: 0; right: 0; height: 40px; background: #2143ab; color: #fff; padding: 8px 20px; box-sizing: border-box; z-index: 3; }
+.spacer { padding-top: 48px; }
+.spacer p { margin: 0 0 20px 20px; color: #333; }
+.grid { display: grid; grid-template-columns: repeat(4, 300px); gap: 12px; padding: 20px; }
+.b { border: 2px solid #888; padding: 8px; min-height: 90px; position: relative; }
+.b > h4 { margin: 0 0 6px; font-size: 13px; color: #666; }
+.leak { color: #d00; font-weight: bold; }
+.ok { color: #070; font-weight: bold; }
+x-attr[collapsed] .list { display: none; }
+.panel[state="closed"] { display: none; }
+.ah[aria-hidden="true"] { display: none; }
+x-def:defined .pre { display: none; }
+x-def:not(:defined) .post { display: none; }
+x-undef2:not(:defined) { visibility: hidden; }
+.fcss { font-family: CssFamiljen, serif; font-size: 22px; }
+.hv x-attr[collapsed] .list { color: #d00; }
+</style>
+<style id="ins"></style>
+<style id="mod">.mod-hide { color: red; }</style>
+</head>
+<body>
+<header>Fixed header</header>
+<div class="spacer">
+<h1>Copy fidelity fixture</h1>
+<script>for (let i = 0; i < 190; i++) document.write('<p>Filler paragraph ' + i + ' plain static text for the verified area.</p>');</script>
+</div>
+<div class="grid">
+  <div class="b"><h4>open shadow</h4><x-open><span slot="a" class="ok">OK-slotted</span><span class="leak">LEAK-open-unslotted</span></x-open></div>
+  <div class="b"><h4>custom attr</h4><span class="ok">OK-custom-attr</span><x-attr collapsed><div class="list leak">LEAK-custom-attr</div></x-attr></div>
+  <div class="b"><h4>state attr</h4><span class="ok">OK-state-attr</span><div class="panel leak" state="closed">LEAK-state-attr</div></div>
+  <div class="b"><h4>aria-hidden</h4><span class="ok">OK-aria</span><div class="ah leak" aria-hidden="true">LEAK-aria-hidden</div></div>
+  <div class="b"><h4>:defined</h4><x-def><span class="pre leak">LEAK-defined-fallback</span><span class="post ok">OK-defined</span></x-def></div>
+  <div class="b"><h4>:not(:defined)</h4><x-undef2 class="ok">OK-undefined-hidden</x-undef2></div>
+  <div class="b"><h4>insertRule</h4><span class="ok">OK-insertrule</span><div class="ins-hide leak">LEAK-insertrule</div></div>
+  <div class="b"><h4>CSSOM edit, same count</h4><span class="ok">OK-cssom-mod</span><div class="mod-hide leak">LEAK-cssom-modified</div></div>
+  <div class="b"><h4>link sheet insertRule</h4><span class="ok">OK-link-ins</span><div class="link-hide leak">LEAK-link-insertrule</div></div>
+  <div class="b"><h4>adoptedStyleSheets</h4><span class="ok">OK-adopted</span><div class="adopt-hide leak">LEAK-adopted</div></div>
+  <div class="b"><h4>javascript: link</h4><a id="jsl" href="javascript:void(0)">OK-js-link</a> <a href="#x">OK-hash-link</a></div>
+  <div class="b"><h4>external SVG sprite</h4><svg id="spr" width="60" height="60"><use href="img/fidelity-sprite.svg#star"/></svg><span class="ok">OK-sprite</span></div>
+  <div class="b"><h4>@font-face</h4><span class="fcss">OK-font-css</span></div>
+  <div class="b"><h4>inline style</h4><span class="ok">OK-inline</span><div id="inl" class="leak">LEAK-inline-style</div></div>
+  <div class="b"><h4>canvas</h4><canvas id="cv" width="240" height="40"></canvas></div>
+  <div class="b"><h4>hover menu with custom attr</h4><div class="hv">hover me<x-attr collapsed><div class="list">LEAK-hover-custom-attr</div></x-attr></div></div>
+</div>
+<script>
+customElements.define('x-open', class extends HTMLElement { constructor() { super(); const r = this.attachShadow({ mode: 'open' }); r.innerHTML = '<b style="color:#070">OK-shadow </b><slot name="a"></slot>'; } });
+customElements.define('x-def', class extends HTMLElement {});
+customElements.define('x-undef2', class extends HTMLElement {});
+document.getElementById('ins').sheet.insertRule('.ins-hide{display:none}');
+document.getElementById('mod').sheet.cssRules[0].style.display = 'none';
+const lk = document.querySelector('link[href="css/fidelity-links.css"]');
+const addLink = () => lk.sheet.insertRule('.link-hide{display:none}', lk.sheet.cssRules.length);
+if (lk.sheet) addLink(); else lk.addEventListener('load', addLink);
+const s = new CSSStyleSheet(); s.replaceSync('.adopt-hide{display:none}'); document.adoptedStyleSheets = [s];
+document.getElementById('inl').style.display = 'none';
+const cv = document.getElementById('cv').getContext('2d'); cv.font = '24px sans-serif'; cv.fillStyle = '#070'; cv.fillText('canvas', 4, 30);
+</script>
+</body></html>

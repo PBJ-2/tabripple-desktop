@@ -1,0 +1,56 @@
+<!doctype html><meta charset="utf-8"><title>controls</title>
+<style>
+body{margin:0}.b{height:300px;font:40px sans-serif;padding:20px;box-sizing:border-box}
+.a{position:absolute;left:40px;width:220px;height:40px;box-sizing:border-box;font:22px sans-serif;display:block;padding:4px 10px;background:#fff;border:2px solid #333}
+</style>
+<script>
+// 시험용 눌러 볼 수 있는 것들: 카운터는 `window.R`, 두 번째 불러오기부터(`k` 질의 값별로 기억) 배치가 달라진다(shift·dupx·delshift 질의)
+window.R = { link: 0, b1: 0, dup: 0, del: 0, js: 0, chk: 0 };
+function bump(k) { R[k]++; document.title = 'R:' + JSON.stringify(R); }
+const P = new URLSearchParams(location.search);
+const key = 'seen-' + (P.get('k') || 'x');
+const later = localStorage.getItem(key) === '1';
+localStorage.setItem(key, '1');
+addEventListener('DOMContentLoaded', () => {
+  if (!later) return;
+  const shift = +(P.get('shift') || 0), delshift = +(P.get('delshift') || 0);
+  for (const e of document.querySelectorAll('.a')) e.style.top = (parseInt(e.style.top) + shift + (e.id === 'del' ? delshift : 0)) + 'px';
+  if (P.get('dupx')) {
+    const first = document.querySelector('.dup');
+    const extra = first.cloneNode(true);
+    extra.style.top = (1530 + shift) + 'px';
+    first.parentNode.insertBefore(extra, first);
+  }
+  // 되살린 문서에서 검색 칸이 비밀번호 칸으로 바뀐다(qpw) / 인증번호 칸이 된다(qac) / 초점을 받으면 잠시 뒤 다른 칸으로 옮긴다(qmove, 검증 뒤 초점 이동처럼)
+  const q = document.getElementById('q');
+  if (P.get('qpw')) q.type = 'password';
+  if (P.get('qac')) q.setAttribute('autocomplete', 'one-time-code');
+  // 라벨만 aria-labelledby로 "Security code"가 된다(이름·종류·autocomplete는 그대로)
+  if (P.get('qlbl')) {
+    const lab = document.createElement('span');
+    lab.id = 'qlab';
+    lab.textContent = 'Security code';
+    lab.style.cssText = 'position:absolute;left:-9999px';
+    document.body.appendChild(lab);
+    q.setAttribute('aria-labelledby', 'qlab');
+  }
+  if (P.get('qmove')) q.addEventListener('focus', () => setTimeout(() => document.getElementById('q2').focus(), 90));
+});
+</script>
+<h1 style="font:48px sans-serif;margin:0">Controls</h1>
+<div class="b" style="background:#fdd">block 0</div><div class="b" style="background:#dfd">block 1</div><div class="b" style="background:#ddf">block 2</div>
+<div class="b" style="background:#ffd">block 3</div><div class="b" style="background:#fdf">block 4</div><div class="b" style="background:#dff">block 5</div>
+<div class="b" style="background:#eee">block 6</div><div class="b" style="background:#fed">block 7</div><div class="b" style="background:#def">block 8</div>
+<div class="b" style="background:#efd">block 9</div><div class="b" style="background:#edf">block 10</div><div class="b" style="background:#fde">block 11</div>
+<!--split-->
+<a id="lnk" class="a" style="top:1450px" href="/plain.html?from-link">link-1</a>
+<button id="b1" class="a" style="top:1510px" onclick="bump('b1')">Like</button>
+<button class="a dup" style="top:1570px" onclick="bump('dup')">Add</button>
+<button class="a dup" style="top:1630px" onclick="bump('dup')">Add</button>
+<button class="a dup" style="top:1690px" onclick="bump('dup')">Add</button>
+<input id="q" name="q" class="a" placeholder="Search box" style="top:1750px">
+<input id="pw" name="pw" type="password" class="a" placeholder="Pass" style="top:1810px">
+<button id="del" class="a" style="top:1870px" onclick="bump('del')">Delete account</button>
+<a href="#" class="a" style="top:1930px" onclick="bump('js');return false">Menu</a>
+<a id="dl" class="a" style="top:1990px" href="/slow.bin">Download</a>
+<input id="q2" name="q2" class="a" placeholder="Other box" style="top:2050px">

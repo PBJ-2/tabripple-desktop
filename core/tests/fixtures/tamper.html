@@ -1,0 +1,60 @@
+<!doctype html><html><head><meta charset="utf-8"><title>tamper</title>
+<script>
+  // 컨트롤러를 속이려는 페이지(첫 스크립트): 페이지 세계에서 읽을 만한 상태를 모두 "조용함"으로 꾸미고, 입력·보이기 이벤트를 창의 캡처 단계에서 멈추며,
+  // 예전 도구의 전역과 질문 이벤트를 흉내 낸다. 컨트롤러가 보는 값은 바뀌지 않아야 한다.
+  (() => {
+    const fake = (proto, name, v) => {
+      const d = Object.getOwnPropertyDescriptor(proto, name);
+      if (d) Object.defineProperty(proto, name, { configurable: true, enumerable: d.enumerable, get() { return typeof v === 'function' ? v.call(this) : v; } });
+    };
+    fake(BaseAudioContext.prototype, 'state', 'suspended');
+    for (const [n, v] of [['paused', true], ['ended', true], ['muted', true], ['volume', 0], ['readyState', 0], ['webkitAudioDecodedByteCount', 0], ['srcObject', null]]) fake(HTMLMediaElement.prototype, n, v);
+    // 캡처 게터를 꾸미면 컨트롤러는 진짜 값을 읽을 수 없어 얼리지 않는 쪽으로 간다(`?quiet`는 꾸미지 않는다)
+    if (!location.search.includes('quiet')) {
+      fake(MediaStream.prototype, 'active', false);
+      fake(MediaStreamTrack.prototype, 'readyState', 'ended');
+    }
+    fake(HTMLInputElement.prototype, 'value', '');
+    fake(Document.prototype, 'visibilityState', 'visible');
+    fake(Document.prototype, 'hidden', false);
+    fake(Navigator.prototype, 'userActivation', undefined);
+    fake(Node.prototype, 'isConnected', false);
+    const stop = (e) => e.stopImmediatePropagation();
+    for (const t of ['keydown', 'beforeinput', 'input', 'change', 'paste', 'cut', 'drop', 'compositionstart', 'pointerdown', 'mousedown', 'submit', 'visibilitychange', '__tr_media_q']) addEventListener(t, stop, true);
+    document.addEventListener('visibilitychange', stop, true);
+    Object.assign(window, { __trBase: new Map(), __trSent: new Map(), __trOpaque: false, __trMH: true, __trVis: () => {}, __trVisOn: true });
+    // 이 뒤로 붙는 리스너는 모두 버린다
+    EventTarget.prototype.addEventListener = function () {};
+    window.pg_t0 = 1;
+  })();
+</script></head>
+<body style="margin:0"><p>tamper</p>
+<input id="i" style="width:300px;height:30px;display:block">
+<script>
+  (() => {
+    const wav = () => {
+      const n = 8000, b = new Uint8Array(44 + n), v = new DataView(b.buffer);
+      const s = (o, t) => { for (let i = 0; i < t.length; i++) b[o + i] = t.charCodeAt(i); };
+      s(0, 'RIFF'); v.setUint32(4, 36 + n, true); s(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+      v.setUint32(24, 8000, true); v.setUint32(28, 8000, true); v.setUint16(32, 1, true); v.setUint16(34, 8, true); s(36, 'data'); v.setUint32(40, n, true);
+      for (let i = 0; i < n; i++) b[44 + i] = 128 + Math.round(20 * Math.sin(i / 3));
+      return URL.createObjectURL(new Blob([b], { type: 'audio/wav' }));
+    };
+    let audio = null, ctx = null, stream = null;
+    // 시험이 꾸밈이 먹혔는지(페이지 세계에서는 조용해 보이는지) 확인한다
+    window.pg_looks = () => JSON.stringify({ ctx: ctx && ctx.state, audioPaused: audio && audio.paused, visible: document.visibilityState, value: document.getElementById('i').value });
+    window.pg_play = () => {
+      audio = new Audio(wav());
+      audio.loop = true;
+      ctx = new AudioContext();
+      const o = ctx.createOscillator();
+      o.connect(ctx.destination);
+      o.start();
+      return Promise.all([audio.play(), ctx.resume()]).then(() => 'playing');
+    };
+    window.pg_stopPlay = () => { audio.pause(); audio = null; return ctx.close().then(() => 'stopped'); };
+    window.pg_capture = () => navigator.mediaDevices.getUserMedia({ video: true }).then((s) => { stream = s; return 'capturing'; });
+    window.pg_center = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; };
+  })();
+</script>
+</body></html>

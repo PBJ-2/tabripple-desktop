@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><title>big inner</title>
+<body><p id="t"></p>
+<script>
+// 210만 글자(한 프레임에서 읽는 글의 상한 200만 글자를 넘는다)
+document.getElementById('t').textContent = 'abcdefghi '.repeat(210000);
+</script>

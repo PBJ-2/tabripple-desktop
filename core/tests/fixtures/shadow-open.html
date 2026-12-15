@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>shadow-open</title>
+<body style="margin:0"><p>open shadow</p>
+<div id="host" style="width:300px;height:40px"></div>
+<script>
+const r = document.getElementById('host').attachShadow({ mode: 'open' });
+r.innerHTML = "<input id='i' style='width:290px;height:30px'>";
+</script>

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>Hidden frames</title>
+<body style="margin:0;font:16px sans-serif"><p>Outer hidden-frames text</p>
+<iframe id="shown" style="display:block;width:400px;height:80px" srcdoc="<p>shown frame text</p>"></iframe>
+<iframe id="vh" style="display:block;width:400px;height:80px;visibility:hidden" srcdoc="<p>visibility hidden frame text</p>"></iframe>
+<div style="opacity:0"><iframe id="op" style="display:block;width:400px;height:80px" srcdoc="<p>transparent frame text</p>"></iframe></div>
+<iframe id="off" style="position:absolute;left:-5000px;top:0;width:400px;height:80px" srcdoc="<p>offscreen frame text</p>"></iframe>
+<div style="width:1px;height:1px;overflow:hidden"><iframe id="clipped" style="display:block;width:400px;height:80px" srcdoc="<p>clipped frame text</p>"></iframe></div>
+<iframe id="cross" style="display:block;width:400px;height:80px" src="http://localhost:__PORT__/page2.html"></iframe>

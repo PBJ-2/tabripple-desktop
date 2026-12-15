@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Rule inserted after an import</title>
+<link rel="stylesheet" href="css/import-edit.css">
+<style>body{margin:0;font:18px/1.4 Helvetica,Arial,sans-serif}.tall{height:4600px}</style>
+<div class="tall"></div>
+<div class="box"><span class="v" id="v">OK-themed-text</span></div>
+<script>
+// A theme script puts its override right after the stylesheet's @import, as the first rule after it: it wins over the imported default by order.
+const sheet = [...document.styleSheets].find((s) => s.href && s.href.endsWith('import-edit.css'));
+sheet.insertRule('.v { color: rgb(0, 128, 0); }', 1);
+</script>

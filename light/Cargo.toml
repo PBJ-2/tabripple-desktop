@@ -1,0 +1,32 @@
+# TabRipple Light: 탭을 열지 않고 페이지를 읽는 가벼운 읽기 엔진과 별도 프로세스 헬퍼(DESIGN-own-engine.md).
+# TabRipple's own code, licensed under the Apache License, Version 2.0 (see the LICENSE file at the repository root).
+# tabripple 저장소의 다른 워크스페이스와는 독립이다.
+[workspace]
+resolver = "2"
+members = [
+    "helper",
+    "broker",
+    "engine/cookies",
+    "engine/guard",
+    "engine/model",
+    "engine/session",
+]
+# 복사해 둔 html5ever·deno_core는 멤버가 아니라 `[patch.crates-io]`로만 쓴다.
+exclude = ["vendor"]
+
+# html5ever 0.39.0 복사본(vendor/html5ever/TABRIPPLE-PATCH.md): 토크나이저의 속성 중복 검사를 O(1)로 바꾸고 태그당 속성 수·바이트 한도를 넣었다.
+# deno_core 0.412.0 복사본(vendor/deno_core/TABRIPPLE-PATCH.md): `import.meta.url`을 모듈 이름과 따로 정할 수 있게 로더 훅 하나를 더했다.
+[patch.crates-io]
+html5ever = { path = "vendor/html5ever" }
+deno_core = { path = "vendor/deno_core" }
+
+# 헬퍼가 함께 쓰는 의존성 판. 다른 패키지는 매니페스트에 판을 직접 적는다.
+[workspace.dependencies]
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+url = "2"
+
+# 언와인드(기본값)가 필요하다: 연산이 catch_unwind로 패닉을 오류로 바꿔 V8 FFI 프레임에서 프로세스가 죽는 것을 막는다.
+[profile.release]
+panic = "unwind"

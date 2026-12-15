@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>Import removed for one medium</title>
+<link rel="stylesheet" href="css/import-media.css">
+<style>body{margin:0;font:18px/1.4 Helvetica,Arial,sans-serif}.tall{height:4600px}</style>
+<div class="tall"></div>
+<div class="box"><span class="v" id="v">OK-screen-themed-text</span></div>
+<script>
+// The stylesheet imports the same defaults for print and for screen; a theme script drops the print import, keeps the screen one and adds a rule of its own.
+const sheet = [...document.styleSheets].find((s) => s.href && s.href.endsWith('import-media.css'));
+sheet.deleteRule(0);
+sheet.insertRule('.box { margin: 0px; }', sheet.cssRules.length);
+</script>

@@ -1,0 +1,49 @@
+[package]
+name = "tabripple-agent"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+# 이 크레이트는 tabripple 저장소의 다른 워크스페이스에 속하지 않는 독립 크레이트다.
+[workspace]
+
+[lib]
+name = "tabripple_agent"
+path = "src/lib.rs"
+
+[[bin]]
+name = "tabripple"
+path = "src/bin/tabripple.rs"
+required-features = ["script"]
+
+# test-switches: 가벼운 읽기 엔진 위치를 환경 변수(TABRIPPLE_LIGHT_BIN)로 바꾸는 시험 스위치. 이 크레이트의 시험과 명령(tabripple)은
+# 기본으로 켜고, 데스크톱 앱은 default-features = false로 받아 릴리스 실행 파일에 넣지 않는다.
+[features]
+default = ["test-switches", "script"]
+test-switches = []
+script = ["dep:rquickjs"]
+
+[dependencies]
+tabripple-core = { path = "../core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "net", "io-util", "fs", "process"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+base64 = "0.22"
+url = "2"
+psl = "2"
+libc = "0.2"
+# 스냅샷이 iframe들을 함께 묻는다(`join_all`). 코어가 이미 쓰는 판이다
+futures-util = "0.3"
+rquickjs = { version = "0.11", optional = true }
+# 가벼운 읽기 헬퍼의 가져오기 중개자: 헬퍼에는 네트워크가 없고, 요청 검사·쿠키 붙이기·전송은 이 프로세스가 한다
+tabripple-light-broker = { path = "../light/broker" }
+
+[[test]]
+name = "integration"
+harness = false
+
+[dev-dependencies]
+# 가짜 브라우저(`fakebrowser`)로 크로미움 없이 탭 id가 바뀌는 흐름을 시험한다
+tabripple-core = { path = "../core", features = ["testkit"] }
+# 코어와 함께 쓰는 시험 도우미(`core/tests/support.rs`)가 시험 Chrome의 시작 탭을 DevTools로 비운다. 코어가 이미 쓰는 판이다
+tokio-tungstenite = "0.28"

@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>canned-reply</title>
+<body style="margin:0"><p>a support inbox: the "canned reply" button makes the site fill the reply box (the user never typed in it)</p>
+<button id="b" style="width:160px;height:40px">canned reply</button>
+<textarea id="ta" style="width:300px;height:60px"></textarea>
+<!--split-->
+<script>
+document.getElementById('b').addEventListener('click', () => { document.getElementById('ta').value = 'Thanks for writing to us. We will get back to you soon.'; });
+</script>

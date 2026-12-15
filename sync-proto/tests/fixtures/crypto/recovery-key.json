@@ -1,0 +1,94 @@
+{
+  "alphabet": "0123456789ABCDEFGHJKMNPQRSTVWXYZ",
+  "decode": [
+    {
+      "input": "8EEADDTZQSXGGVS0WCKBE04HF5KJ4",
+      "key": "439ca6b75fbe7b086f20e326b7009179"
+    },
+    {
+      "input": "8EEAD-DTZQS-XGGVS-0WCKB-E04HF-5KJ4",
+      "key": "439ca6b75fbe7b086f20e326b7009179"
+    },
+    {
+      "input": "8eead-dtzqs-xggvs-0wckb-e04hf-5kj4",
+      "key": "439ca6b75fbe7b086f20e326b7009179"
+    },
+    {
+      "input": "8EEAD DTZQS XGGVS oWCKB Eo4HF 5KJ4",
+      "key": "439ca6b75fbe7b086f20e326b7009179"
+    },
+    {
+      "input": "  8BS0D - DF3H5 - PB0D5 - K3076 - 4J63V - PCCE  ",
+      "key": "42f206b5e3896cb034b3180e6248c3dd"
+    },
+    {
+      "input": "IiLlIiLlIiLlIiLlIiLlIiLlI2TQJ",
+      "key": "08421084210842108421084210842108"
+    }
+  ],
+  "description": "Recovery key (design 4.6). check = first 2 bytes of SHA-256(key). code = Crockford Base32 (alphabet 0123456789ABCDEFGHJKMNPQRSTVWXYZ) of key(16) || check(2), most significant bit first, 144 bits + one 0 pad bit = 29 uppercase chars. display = groups of 5 joined by '-' (last group 4). Parsing: skip '-' and whitespace, uppercase, O->0, I and L->1; then errors are checked in this order: InvalidChar (char not in alphabet, e.g. U), Length (not 29 symbols), NonCanonical (pad bit not 0), Checksum.",
+  "encode": [
+    {
+      "check": "3747",
+      "code": "00000000000000000000000000VME",
+      "display": "00000-00000-00000-00000-00000-0VME",
+      "key": "00000000000000000000000000000000"
+    },
+    {
+      "check": "5ac6",
+      "code": "ZZZZZZZZZZZZZZZZZZZZZZZZZXDCC",
+      "display": "ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-ZZZZZ-XDCC",
+      "key": "ffffffffffffffffffffffffffffffff"
+    },
+    {
+      "check": "6722",
+      "code": "8EEADDTZQSXGGVS0WCKBE04HF5KJ4",
+      "display": "8EEAD-DTZQS-XGGVS-0WCKB-E04HF-5KJ4",
+      "key": "439ca6b75fbe7b086f20e326b7009179"
+    },
+    {
+      "check": "98c7",
+      "code": "8BS0DDF3H5PB0D5K30764J63VPCCE",
+      "display": "8BS0D-DF3H5-PB0D5-K3076-4J63V-PCCE",
+      "key": "42f206b5e3896cb034b3180e6248c3dd"
+    },
+    {
+      "check": "ac3c",
+      "code": "6DHZ20GJEXBY4K386QHB3P5D6JP3R",
+      "display": "6DHZ2-0GJEX-BY4K3-86QHB-3P5D6-JP3R",
+      "key": "3363f102127757e24c6835e2b1d8ad34"
+    },
+    {
+      "check": "b579",
+      "code": "11111111111111111111111112TQJ",
+      "display": "11111-11111-11111-11111-11111-2TQJ",
+      "key": "08421084210842108421084210842108"
+    }
+  ],
+  "invalid": [
+    {
+      "error": "Checksum",
+      "input": "8EEBDDTZQSXGGVS0WCKBE04HF5KJ4"
+    },
+    {
+      "error": "NonCanonical",
+      "input": "8EEADDTZQSXGGVS0WCKBE04HF5KJ5"
+    },
+    {
+      "error": "InvalidChar",
+      "input": "8EEADUTZQSXGGVS0WCKBE04HF5KJ4"
+    },
+    {
+      "error": "Length",
+      "input": "8EEADDTZQSXGGVS0WCKBE04HF5KJ"
+    },
+    {
+      "error": "Length",
+      "input": "8EEADDTZQSXGGVS0WCKBE04HF5KJ40"
+    },
+    {
+      "error": "Length",
+      "input": ""
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Links</title>
+<body style="margin:0;font:16px sans-serif">
+<h1>Links</h1>
+<p><a id="js" href="javascript:void(document.title='pwned')">Run script link</a></p>
+<form action="javascript:void(document.title='formpwned')"><button id="fb" type="submit">Submit script form</button></form>
+<p><button id="blobnav" onclick="const a=document.createElement('a');a.href=window.URL.createObjectURL(new Blob(['<title>Blob page</title><p>blob body</p>'],{type:'text/html'}));document.body.append(a);a.click()">Go to blob</button></p>
+<p><button id="blobpop" onclick="window.open(window.URL.createObjectURL(new Blob(['<title>Blob popup</title><p>blob popup body</p>'],{type:'text/html'})))">Open blob window</button></p>
+<p><a id="pop" target="_blank" href="page2.html">Open in new tab</a></p>
+<p><button id="winopen" onclick="window.open('page2.html')">Open window</button></p>
+<p><a id="ok" href="page2.html">Normal link</a></p>

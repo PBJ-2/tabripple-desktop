@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>copy heavy</title>
+<!-- 아주 큰 문서: 접혀 있는(높이 1px, overflow:hidden) 큰 메뉴 안에 깊게 감싼 항목이 많고(처리기를 단 글자·링크·손가락 커서 상자), 화면 맨 위에 단추 하나가 있다.
+     `?n=`은 항목 수, `?d=`는 감싼 깊이, `?c=`는 항목마다의 손가락 커서 상자 수 -->
+<style>body{margin:0;font:14px sans-serif}.w{overflow:hidden}.c{cursor:pointer;width:30px;height:10px;background:#ccc}#list{position:absolute;top:120px;left:0;right:0;height:1px;overflow:hidden}</style>
+<button id="t" type="button" style="position:absolute;left:40px;top:40px;width:120px;height:30px">Target</button>
+<div id="list"></div>
+<script>
+window.R = { t: 0 };
+document.getElementById('t').addEventListener('click', () => R.t++);
+const arg = (k, v) => +((new RegExp('[?&]' + k + '=(\\d+)').exec(location.search) || [])[1] || v);
+const n = arg('n', 3000), depth = arg('d', 120), boxes = arg('c', 5);
+let open = '', close = '';
+for (let d = 0; d < depth; d++) { open += '<div class="w">'; close += '</div>'; }
+const item = (i) => '<span onclick="" style="cursor:pointer">Item ' + i + '</span> <a href="#i' + i + '">link ' + i + '</a>' + '<div class="c"></div>'.repeat(boxes);
+document.getElementById('list').innerHTML = Array.from({ length: n }, (_, i) => open + item(i) + close).join('');
+</script>

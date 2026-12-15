@@ -1,0 +1,67 @@
+TabRipple: a beyond-viewport screenshot no longer collapses the page's
+viewport to 1x1 for a moment.
+
+TabRipple freezes idle tabs by capturing the whole page with CDP
+Page.captureScreenshot (captureBeyondViewport: true, with a clip), tile by
+tile. For every such capture PageHandler::CaptureScreenshot first sets the
+emulated view size to 1x1 and then to the real size (the "set twice"
+workaround for crbug.com/40727379: the second SetDeviceEmulationParams must
+change something, or EmulationHandler skips it and the scrollbar stays on the
+screenshot). The live page therefore sees its viewport shrink to 1px wide and
+come back on every tile: width media queries flip, resize events fire and
+responsive scripts run. Measured on 2026-12-10: developer.apple.com's
+carousel moved to another slide mid-capture, apple.com/kr tore down its hero
+video and pause button at the 1x1 moment and never restored them (the page
+stays altered even if the freeze is abandoned), and pages saw 2-44 resize
+events per freeze.
+
+The temporary size now keeps the real width and differs from the final size
+only by one pixel of height (height - 1, or height + 1 when the height is 1),
+so the second call still changes the params and the workaround still takes
+effect. Paths at that point (view_size is the size the final call sets):
+- emulation on: view_size is the emulated size, its zero dimensions already
+  filled from the actual view size / scale;
+- emulation off with a clip: view_size is the actual view size;
+- emulation off without a clip: not reached for beyond-viewport captures from
+  the surface (they are turned into a full-page clip by
+  CaptureFullPageScreenshot); view_size would be 0x0 ("not overridden").
+A zero dimension is taken from the actual view size, which is what the page
+has; a zero-sized view gives 1x1 as before. Nothing else changes.
+
+Applied by desktop/scripts/build-cef.sh (git apply -p1 in chromium/src).
+
+diff --git a/content/browser/devtools/protocol/page_handler.cc b/content/browser/devtools/protocol/page_handler.cc
+index c750e9a4e2..26400ed0d3 100644
+--- a/content/browser/devtools/protocol/page_handler.cc
++++ b/content/browser/devtools/protocol/page_handler.cc
+@@ -1572,7 +1572,29 @@ void PageHandler::CaptureScreenshot(
+       // Walkaround for the bug. Emulated `view_size` has to be set twice,
+       // otherwise the scrollbar will be on the screenshot present.
+       blink::DeviceEmulationParams tmp_params = modified_params;
+-      tmp_params.view_size = gfx::Size(1, 1);
++      // TabRipple: the temporary size keeps the real width and differs from
++      // the final size by one pixel of height, instead of collapsing the
++      // page's viewport to 1x1. At 1x1 the live page sees a resize to a 1px
++      // wide viewport on every capture: width media queries flip, resize
++      // handlers and responsive scripts run (carousels move, hero videos are
++      // torn down and not restored), even if the screenshot is discarded.
++      // The temporary size only has to differ from the final one so that the
++      // second SetDeviceEmulationParams below is not skipped as unchanged.
++      // A zero dimension in `view_size` means "not overridden": use the
++      // actual view size for it, which is what the page has.
++      gfx::Size real_size = modified_params.view_size;
++      const gfx::Size view_bounds_size =
++          widget_host->GetView()->GetViewBounds().size();
++      if (!real_size.width()) {
++        real_size.set_width(view_bounds_size.width());
++      }
++      if (!real_size.height()) {
++        real_size.set_height(view_bounds_size.height());
++      }
++      tmp_params.view_size =
++          gfx::Size(std::max(1, real_size.width()),
++                    real_size.height() > 1 ? real_size.height() - 1
++                                           : real_size.height() + 1);
+       emulation_handler_->SetDeviceEmulationParams(tmp_params);
+     }
+   }

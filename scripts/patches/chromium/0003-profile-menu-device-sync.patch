@@ -1,0 +1,210 @@
+TabRipple: profile menu without Google sign-in/sync, with a "Device sync" entry.
+
+Google account sign-in and sync cannot work in a Chromium build (no Google
+API keys), so the toolbar profile button's menu (ProfileMenuView) no longer
+offers anything that depends on them: the sign-in on phone, batch upload,
+manage Google account, Google account/services settings and sign out
+buttons are not built, and the identity section shows only the profile name
+(no sync error, passkey unlock or sign-in call to action). Kept: passwords
+and autofill, customize profile, close windows, and the profile management
+items (other profiles, add profile, guest, manage profiles).
+
+New "Device sync" entry (sync icon) after "Customize profile": opens
+chrome://settings/?tabripple=sync in a tab through
+chrome::ShowSettingsSubPage, the way the other settings entries open their
+pages. TabRipple's settings card (desktop/agent/src/chrome_settings.rs, card
+id `sync`) scrolls into view for that address. Its label reuses
+IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON (only shown while Google sync was on,
+which cannot happen here), so no new resource id appears: a new message would
+change the generated resource header and recompile every file that includes
+generated_resources.h. The English text changes from "Sync is on" to
+"Device sync" ("Device Sync" in the Title Case variant that macOS builds
+use); the Korean translation "기기 간 동기화" is added to
+generated_resources_ko.xtb under both message ids (grit ids are fingerprints
+of the English text: GenerateMessageId("Device sync") and ("Device Sync")).
+Other languages fall back to English for this one entry.
+
+The entry is built only in the default profile's menu (path equal to
+<user data dir>/Default = ProfileManager::GetInitialProfileDir(), the profile
+CEF's global request context and TabRipple's default context are backed by):
+the settings handler withholds the sync card from tabs of any other profile
+(those tabs are classified private), so the entry would open an empty page
+there. Incognito and guest menus are other classes that never build it.
+Applied by desktop/scripts/build-cef.sh (git apply -p1 in chromium/src).
+
+diff --git a/chrome/app/profiles_strings.grdp b/chrome/app/profiles_strings.grdp
+index f33c2511a3..94a248f762 100644
+--- a/chrome/app/profiles_strings.grdp
++++ b/chrome/app/profiles_strings.grdp
+@@ -258,8 +258,8 @@
+       other {Close this profile (# windows)}
+       }
+     </message>
+-    <message name="IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON" desc="Button in the profile menu to open sync settings when sync is on.">
+-      Sync is on
++    <message name="IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON" desc="TabRipple: button in the profile menu that opens TabRipple's own device sync settings (chrome://settings/?tabripple=sync).">
++      Device sync
+     </message>
+     <message name="IDS_PROFILE_MENU_CUSTOMIZE_PROFILE_BUTTON" desc="Button in the avatar menu bubble view for editing the current profile.">
+       Customize profile
+@@ -287,8 +287,8 @@
+       other {Close This Profile (# Windows)}
+       }
+     </message>
+-    <message name="IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON" desc="Button in the profile menu to open sync settings when sync is on.">
+-      Sync Is On
++    <message name="IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON" desc="TabRipple: button in the profile menu that opens TabRipple's own device sync settings (chrome://settings/?tabripple=sync).">
++      Device Sync
+     </message>
+     <message name="IDS_PROFILE_MENU_CUSTOMIZE_PROFILE_BUTTON" desc="Button in the avatar menu bubble view for editing the current profile. ">
+       Customize Profile
+diff --git a/chrome/app/resources/generated_resources_ko.xtb b/chrome/app/resources/generated_resources_ko.xtb
+index f930747538..2ebdc32e6e 100644
+--- a/chrome/app/resources/generated_resources_ko.xtb
++++ b/chrome/app/resources/generated_resources_ko.xtb
+@@ -4870,6 +4870,7 @@
+ <translation id="4687238339694011189">프린터가 켜져 있고 Chromebook과 동일한 네트워크에 연결되어 있는지 확인하거나 USB 케이블을 사용하세요.</translation>
+ <translation id="4687613760714619596">알 수 없는 기기(<ph name="DEVICE_ID" />)</translation>
+ <translation id="4688036121858134881">로컬 로그 ID: <ph name="WEBRTC_EVENT_LOG_LOCAL_ID" /></translation>
++<translation id="4688096426456786305">기기 간 동기화</translation>
+ <translation id="4688176403504673761"><ph name="MANAGER" />에서 기기를 이전 버전으로 롤백 중(<ph name="PROGRESS_PERCENT" />)</translation>
+ <translation id="4688870304423708920">인터넷 연결을 확인하고 Gemini를 다시 사용해 보세요.</translation>
+ <translation id="4690091457710545971">&lt;Intel Wi-Fi 펌웨어에서 csr.lst, fh_regs.lst, radio_reg.lst, monitor.lst.sysmon 의 4개 파일을 생성하였습니다. 처음 3개 파일은 레지스터 덤프를 포함하는 바이너리 파일로 Intel에서 개인정보나 기기 식별 정보를 포함하지 않도록 선언되었습니다. 4번째 파일은 Intel 펌웨어의 실행 기록으로 모든 개인정보나 기기 식별 정보가 삭제되었지만 너무 커서 여기에 표시할 수 없습니다. 이러한 4개 파일은 최근에 발생한 기기의 Wi-Fi 문제로 인해 생성되었으며 관련 문제를 해결하기 위해 Intel과 공유됩니다.&gt;</translation>
+@@ -9161,6 +9162,7 @@
+ 키 파일: <ph name="KEY_FILE" />
+ 
+ 키 파일은 확장 프로그램의 새 버전을 만드는 데 필요하므로 안전한 장소에 보관하시기 바랍니다.</translation>
++<translation id="7999938843739280692">기기 간 동기화</translation>
+ <translation id="8000020256436988724">툴바</translation>
+ <translation id="800117767980299235">음성 하이라이트</translation>
+ <translation id="8001561107130904792">페이지 콘텐츠 공유</translation>
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.cc b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+index cea4723584..b74e125517 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.cc
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.cc
+@@ -121,6 +121,10 @@
+ 
+ namespace {
+ 
++// TabRipple: Google sign-in and sync cannot work in this build (no Google API
++// keys). A constant instead of #if so the code below it still compiles.
++constexpr bool kTabRippleNoGoogleSignIn = true;
++
+ std::u16string GetSyncErrorButtonText(
+     Profile* profile,
+     syncer::SyncService::UserActionableError error) {
+@@ -285,6 +289,16 @@ void ProfileMenuView::OnSyncSettingsButtonClicked() {
+   chrome::ShowSettingsSubPage(&browser(), chrome::kSyncSetupSubPage);
+ }
+ 
++void ProfileMenuView::OnTabRippleSyncButtonClicked() {
++  OnActionableItemClicked(ActionableItem::kSyncSettingsButton);
++  if (!perform_menu_actions()) {
++    return;
++  }
++  // The sub page is passed as-is: GetSettingsUrl() appends it to
++  // chrome://settings/. TabRipple's settings card reads `?tabripple=sync`.
++  chrome::ShowSettingsSubPage(&browser(), "?tabripple=sync");
++}
++
+ void ProfileMenuView::OnGoogleServicesSettingsButtonClicked() {
+   OnActionableItemClicked(ActionableItem::kGoogleServicesSettingsButton);
+   if (!perform_menu_actions()) {
+@@ -707,6 +721,13 @@ ProfileMenuView::GetIdentitySectionParams(const ProfileAttributesEntry& entry) {
+     return params;
+   }
+ 
++  // TabRipple: Google sign-in and sync cannot work in this build, so the
++  // identity section shows only the profile name: no sync error, passkey
++  // unlock or sign-in call to action (and no sign-in promo) below.
++  if (kTabRippleNoGoogleSignIn) {
++    return params;
++  }
++
+   syncer::SyncService* service = SyncServiceFactory::GetForProfile(&profile());
+   syncer::SyncService::UserActionableError error =
+       syncer::SyncService::UserActionableError::kNone;
+@@ -1001,6 +1022,31 @@ void ProfileMenuView::BuildCustomizeProfileButton() {
+           : vector_icons::kEditChromeRefreshOldIcon);
+ }
+ 
++void ProfileMenuView::BuildTabRippleSyncButton() {
++  CHECK(!profile().IsGuestSession());
++  // TabRipple's settings card (chrome://settings/?tabripple=sync) is withheld
++  // from tabs of every profile but the default one (the profile behind CEF's
++  // global request context: <user data dir>/Default, see
++  // ChromeBrowserContext's GetPrimaryUserProfile), so only that profile's menu
++  // offers the entry. Other profiles would open an empty page. Compared by
++  // path, like CEF maps a cache_path equal to the user data dir to it.
++  if (profile().IsOffTheRecord() ||
++      profile().GetPath() !=
++          g_browser_process->profile_manager()->user_data_dir().Append(
++              ProfileManager::GetInitialProfileDir())) {
++    return;
++  }
++  // The label reuses IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON, whose text
++  // TabRipple changed to "Device sync" (it was only shown while Google sync
++  // was on, which cannot happen in this build).
++  AddFeatureButton(
++      l10n_util::GetStringUTF16(IDS_PROFILES_OPEN_SYNC_SETTINGS_BUTTON),
++      base::BindRepeating(&ProfileMenuView::OnTabRippleSyncButtonClicked,
++                          base::Unretained(this)),
++      features::IsRoundedIconsEnabled() ? vector_icons::kSyncIcon
++                                        : kSyncChromeRefreshOldIcon);
++}
++
+ void ProfileMenuView::MaybeBuildChromeAccountSettingsButton() {
+   CHECK(!profile().IsGuestSession());
+ 
+@@ -1213,23 +1259,14 @@ void ProfileMenuView::MaybeBuildSignoutButton() {
+ 
+ void ProfileMenuView::BuildFeatureButtons() {
+   CHECK(!profile().IsGuestSession());
+-#if BUILDFLAG(ENABLE_DICE_SUPPORT)
+-  MaybeBuildCrossDeviceSigninButton();
+-#endif  // BUILDFLAG(ENABLE_DICE_SUPPORT)
+-  signin::IdentityManager* identity_manager =
+-      IdentityManagerFactory::GetForProfile(&profile());
+-  // May add the button asynchronously, order is not be guaranteed.
+-  MaybeBuildBatchUploadButton();
++  // TabRipple: Google sign-in and sync cannot work in this build (no Google
++  // API keys), so the buttons that depend on them are not built: sign in on
++  // phone, batch upload, manage Google account, Google account/services
++  // settings and sign out. TabRipple's own device sync takes their place.
+   BuildAutofillSettingsButton();
+-  MaybeBuildManageGoogleAccountButton();
+   BuildCustomizeProfileButton();
+-  (!identity_manager ||
+-   !identity_manager->HasPrimaryAccount(signin::ConsentLevel::kSync))
+-      ? MaybeBuildChromeAccountSettingsButton()
+-      : MaybeBuildChromeAccountSettingsButtonWithSync();
+-  MaybeBuildGoogleServicesSettingsButton();
++  BuildTabRippleSyncButton();
+   MaybeBuildCloseBrowsersButton();
+-  MaybeBuildSignoutButton();
+ }
+ 
+ #if BUILDFLAG(ENABLE_DICE_SUPPORT)
+diff --git a/chrome/browser/ui/views/profiles/profile_menu_view.h b/chrome/browser/ui/views/profiles/profile_menu_view.h
+index 2ec14006d4..555cfeb649 100644
+--- a/chrome/browser/ui/views/profiles/profile_menu_view.h
++++ b/chrome/browser/ui/views/profiles/profile_menu_view.h
+@@ -82,6 +82,8 @@ class ProfileMenuView : public ProfileMenuViewBase {
+   void OnExitProfileButtonClicked();
+   void OnSyncSettingsButtonClicked();
+   void OnGoogleServicesSettingsButtonClicked();
++  // TabRipple: opens chrome://settings/?tabripple=sync (its own device sync).
++  void OnTabRippleSyncButtonClicked();
+   void OnAccountSettingsButtonClicked();
+   void OnSyncErrorButtonClicked(syncer::SyncService::UserActionableError error);
+   void OnPasskeyUnlockButtonClicked();
+@@ -115,6 +117,9 @@ class ProfileMenuView : public ProfileMenuViewBase {
+   void MaybeBuildBatchUploadButton();
+   void BuildAutofillSettingsButton();
+   void BuildCustomizeProfileButton();
++  // TabRipple: the "Device sync" button that replaces the Google account and
++  // sync entries of the menu.
++  void BuildTabRippleSyncButton();
+   void MaybeBuildChromeAccountSettingsButtonWithSync();
+   void MaybeBuildChromeAccountSettingsButton();
+   void MaybeBuildGoogleServicesSettingsButton();

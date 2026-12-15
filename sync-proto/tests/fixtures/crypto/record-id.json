@@ -1,0 +1,47 @@
+{
+  "description": "HMAC-SHA256 ids (design 5.3) and keyring MAC (design 4.3). history id = \"hi.\" + lowercase hex of the first 16 bytes of HMAC(idKey, UTF-8 \"history|\" + pageKey). siteList id = \"sl.\" + same over UTF-8 list + \"|\" + domain. keyringMac = HMAC(keyringMacKey(epochKey), UTF-8 body bytes), full 32 bytes. Hex.",
+  "history": [
+    {
+      "id": "hi.5fb70c3f62c1b479288ce91593ad10d7",
+      "pageKey": "https://example.com/"
+    },
+    {
+      "id": "hi.8e6b39b0a33c36c0d89bc1a882f90445",
+      "pageKey": "https://news.example.kr/기사/123"
+    },
+    {
+      "id": "hi.65d8f6293cf53e22f8af50b8e386ca1d",
+      "pageKey": "https://example.com/a?b=c#d"
+    }
+  ],
+  "idKey": "4678b98d3406ddc363198d2021c3de581898fb595b4e55710962c4ed63a0c208",
+  "keyringMac": [
+    {
+      "body": "{\"v\":1,\"account\":\"acc_01J9ZK3Q7R\",\"version\":2,\"current\":1}",
+      "epochKey": "c23de35fdbc300ca2f0a2a360a6e4466d437cf7269f2fe008f507a95ffe013bd",
+      "mac": "4c8bdc74b88d22a1710162283d0be20f1ffa45425156175ea1d74bd5c156b5c4"
+    },
+    {
+      "body": "{\"v\":1,\"account\":\"acc_01J9ZK3Q7R\",\"version\":8,\"current\":3,\"devices\":[{\"id\":\"dev_mac_01\",\"name\":\"사용자의 MacBook\"}]}",
+      "epochKey": "8422d3368a09f14dde767cc0d69326dcc42702048e842b5c76b64bc81f00f3d3",
+      "mac": "47e04ee6bdb50aefc9d36eaeed0454b58a47c67e26072ec0d578513eb2a91aa9"
+    }
+  ],
+  "siteList": [
+    {
+      "domain": "example.com",
+      "id": "sl.bc41b6ee5535a351a30c4f0ba1a83f16",
+      "list": "noFreeze"
+    },
+    {
+      "domain": "mail.google.com",
+      "id": "sl.a864e6bde0f304b3545feba2bf3b2960",
+      "list": "noFreeze"
+    },
+    {
+      "domain": "유튜브.한국",
+      "id": "sl.9cbb9f7a8742c3636c7024ebb1f701c0",
+      "list": "alwaysFreeze"
+    }
+  ]
+}

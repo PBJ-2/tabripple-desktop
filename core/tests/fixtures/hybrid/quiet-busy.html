@@ -1,0 +1,25 @@
+<!doctype html><meta charset="utf-8"><title>Busy while captured</title>
+<style>body{margin:0;padding-top:40px;font:16px/1.5 sans-serif}header{position:fixed;top:0;left:0;right:0;height:40px;background:#eee}.row{height:100px;border-bottom:1px solid #ccc;padding:10px}</style>
+<header>header</header>
+<div id="rows"></div>
+<script>
+// A long page with a fixed header that records every resize the browser sends it (`isTrusted`) with the window size it saw then.
+let h = '';
+for (let i = 0; i < 40; i++) h += '<div class="row">row ' + i + '</div>';
+document.getElementById('rows').innerHTML = h;
+window.__trusted = [];
+addEventListener('resize', (e) => { if (e.isTrusted) window.__trusted.push([innerWidth, innerHeight]); });
+// `__busy(ms)`: when the capture marks the fixed header (just after it locked the root size, before its first beyond-viewport shot),
+// the main thread stays busy for `ms` ms, as a dashboard redrawing everything would.
+window.__busy = (ms) => {
+  window.__busyAt = null;
+  const mo = new MutationObserver((recs) => {
+    if (!recs.some((r) => r.attributeName && r.attributeName.startsWith('data-tr-pin-'))) return;
+    mo.disconnect();
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {}
+    window.__busyAt = [t0, Date.now()];
+  });
+  mo.observe(document.body, { attributes: true, subtree: true });
+};
+</script>

@@ -1,0 +1,100 @@
+TabRipple: keep agent workspace windows out of Chrome's session service.
+
+An agent workspace window that opens in one of the user's own Chrome
+profiles (Profile 1, ...) is a normal tabbed Browser of that profile, so
+SessionService tracks it: as the profile's first window it triggers
+RestoreIfNecessary (the user's last session would be restored into, or
+around, the hidden window); while it is open, closing the user's last
+ordinary window of that profile is committed as a plain close instead of the
+"last window" pending close that Chrome restores later; and its agent tabs
+are saved in that profile's session, from which Chrome may restore them as
+ordinary visible tabs.
+
+Chrome already has the switch for windows that must not take part in
+session restore: BrowserWindowCreateParams::omit_from_session_restore
+(BrowserInitState, checked by SessionServiceBase::ShouldTrackBrowser,
+ExitTypeService and the quit path). CEF does not expose it. This patch lets
+the client set it per window through CefBrowserHost::CreateBrowser's
+extra_info: extra_info["tabripple_omit_from_session_restore"] = true
+(desktop/app/src/profiles.rs::OMIT_FROM_SESSION_RESTORE).
+
+- Popups opened from such a window inherit it. TabRipple's client has no
+  CefLifeSpanHandler, so CEF leaves popup creation to Chrome
+  (CefBrowserInfoManager::CanCreateWindow sets use_default_browser_creation)
+  and the popup Browser is created by the navigator's NEW_POPUP case, which
+  gets the opener's Browser in NavigateParams::browser.
+- A window the user tears a tab off into (TabDragController clones the
+  source window's create params) does not inherit it: TabRipple treats that
+  window as the user's own window, so it stays in the session.
+
+Nothing else changes: windows created without the key, and all other
+windows created by Chrome (profile menu, Cmd+N, the Profile Picker, "Move tab
+to new window"), keep Chrome's behavior.
+
+Applied by desktop/scripts/build-cef.sh (git apply -p1 in chromium/src; the
+CEF file is inside the CEF checkout at chromium/src/cef).
+
+diff --git a/cef/libcef/browser/chrome/chrome_browser_host_impl.cc b/cef/libcef/browser/chrome/chrome_browser_host_impl.cc
+--- a/cef/libcef/browser/chrome/chrome_browser_host_impl.cc
++++ b/cef/libcef/browser/chrome/chrome_browser_host_impl.cc
+@@ -413,6 +413,18 @@
+       return std::move(*browser_create_params);
+     }
+   }();
++
++  // TabRipple: the client marks its agent workspace windows with
++  // extra_info["tabripple_omit_from_session_restore"] = true. Keep them out of
++  // the profile's session (SessionServiceBase::ShouldTrackBrowser): they do not
++  // restore the user's last session into themselves when they are the
++  // profile's first window, do not keep the user's last closed window from
++  // being the one restored, and are never restored as the user's windows.
++  if (params.extra_info &&
++      params.extra_info->HasKey("tabripple_omit_from_session_restore") &&
++      params.extra_info->GetBool("tabripple_omit_from_session_restore")) {
++    chrome_params.omit_from_session_restore = true;
++  }
+
+   // Pass |params| to cef::BrowserDelegate::Create from the Browser constructor.
+   chrome_params.cef_params = base::MakeRefCounted<DelegateCreateParams>(params);
+diff --git a/chrome/browser/ui/navigator/browser_navigator.cc b/chrome/browser/ui/navigator/browser_navigator.cc
+--- a/chrome/browser/ui/navigator/browser_navigator.cc
++++ b/chrome/browser/ui/navigator/browser_navigator.cc
+@@ -245,6 +245,15 @@ BrowserWindowCreateParams::ValueSpecified GetOriginSpecified(
+              : BrowserWindowCreateParams::ValueSpecified::kUnspecified;
+ }
+
++// TabRipple: a popup opened from a Browser that is omitted from session
++// restore (a TabRipple agent workspace window, see
++// ChromeBrowserHostImpl::CreateBrowser) is omitted too, so the agent's popups
++// (a sign-in popup, ...) never trigger or enter the profile's session.
++bool OpenerOmittedFromSessionRestore(const NavigateParams& params) {
++  return params.browser &&
++         BrowserInitState::From(params.browser)->omit_from_session_restore();
++}
++
+ // Returns a Browser and tab index. The browser can host the navigation or
+ // tab addition specified in |params|.  This might just return the same
+ // Browser specified in |params|, or some other if that Browser is deemed
+@@ -383,6 +392,8 @@ std::tuple<BrowserWindowInterface*, int> GetBrowserAndTabForDisposition(
+         browser_params.can_fullscreen = !additional_params.tab_modal_popup;
+         browser_params.should_trigger_session_restore =
+             should_trigger_session_restore;
++        browser_params.omit_from_session_restore =
++            OpenerOmittedFromSessionRestore(params);
+         return {CreateBrowserWindow(std::move(browser_params)), -1};
+       }
+       BrowserWindowCreateParams browser_params =
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -2889,6 +2889,10 @@ BrowserWindowInterface* TabDragController::CreateBrowserForDrag(
+   }
+   create_params.from_user_gesture = true;
+   create_params.in_tab_dragging = true;
++  // TabRipple: a window the user tears a tab off into is the user's own window,
++  // even when the source is an agent workspace window omitted from session
++  // restore (ChromeBrowserHostImpl::CreateBrowser): keep it in the session.
++  create_params.omit_from_session_restore = false;
+ #if BUILDFLAG(IS_CHROMEOS)
+   // Do not copy attached window's restore id as this will cause Full Restore to
+   // restore the newly created browser using the original browser's stored data.

@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>Upload sandbox</title>
+<body style="margin:0;font:16px sans-serif"><p>Upload sandbox page</p>
+<!-- 허용 사이트의 페이지가 sandbox="allow-scripts"(allow-same-origin 없음) iframe을 품는다: 주소는 허용 사이트나 그 사이트의 blob:이지만 문서의 출처는 불투명하다 -->
+<iframe id="sbblob" title="Sandbox blob frame" sandbox="allow-scripts" style="display:block;width:500px;height:100px;border:1px solid #888;margin:10px"></iframe>
+<iframe id="sburl" title="Sandbox url frame" sandbox="allow-scripts" src="/upload-sandbox-inner.html" style="display:block;width:500px;height:100px;border:1px solid #888;margin:10px"></iframe>
+<script>
+const doc = '<!doctype html><meta charset="utf-8"><title>Sandbox blob doc</title><body style="margin:0;font:16px sans-serif">'
+  + '<label for="sb">Sandbox blob file</label> <input id="sb" type="file">';
+document.getElementById('sbblob').src = URL.createObjectURL(new Blob([doc], { type: 'text/html' }));
+</script>

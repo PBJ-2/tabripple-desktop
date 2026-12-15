@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><title>Responsive app</title>
+<style>
+html,body{margin:0;font:16px/1.4 sans-serif}
+#hero{background:linear-gradient(#264,#6a8);color:#fff;display:flex;align-items:center;justify-content:center;font-size:40px}
+#car{overflow:hidden;height:180px}
+#strip{display:flex}
+#strip div{flex:0 0 100%;height:180px;display:flex;align-items:center;justify-content:center;font-size:30px;color:#fff}
+#list{position:relative}
+.vrow{position:absolute;left:0;right:0;height:48px;border-bottom:1px solid #ccc;padding:12px 20px;box-sizing:border-box}
+</style>
+<div id="hero">hero</div>
+<div id="car"><div id="strip"><div style="background:#36c">slide 1</div><div style="background:#c63">slide 2</div><div style="background:#3c6">slide 3</div></div></div>
+<div id="list"></div>
+<script>
+// Lays itself out from the window size, as apps with script-sized panes and virtual lists do, and resets its carousel
+// on every resize. Every viewport callback the page can observe is counted in window.__ev.
+const N = 300, RH = 48, list = document.getElementById('list'), strip = document.getElementById('strip');
+list.style.height = N * RH + 'px';
+const ev = window.__ev = {};
+const count = (k) => { ev[k] = (ev[k] || 0) + 1; };
+function render() {
+  const top = scrollY - list.offsetTop, a = Math.max(0, Math.floor(top / RH) - 5), b = Math.min(N, Math.ceil((top + innerHeight) / RH) + 5);
+  list.textContent = '';
+  for (let i = a; i < b; i++) { const d = document.createElement('div'); d.className = 'vrow'; d.style.top = i * RH + 'px'; d.textContent = 'row ' + i; list.append(d); }
+}
+function layout() { document.getElementById('hero').style.height = innerHeight + 'px'; render(); }
+strip.style.transform = 'translateX(-100%)';
+addEventListener('resize', () => { count('resize'); strip.style.transform = 'translateX(0)'; layout(); });
+addEventListener('scroll', () => { count('scroll'); render(); }, { passive: true });
+visualViewport.addEventListener('resize', () => count('vvresize'));
+visualViewport.addEventListener('scroll', () => count('vvscroll'));
+let firstRo = true;
+new ResizeObserver(() => { if (firstRo) { firstRo = false; return; } count('ro'); }).observe(document.getElementById('hero'));
+let firstIo = true;
+const io = new IntersectionObserver(() => { if (firstIo) { firstIo = false; return; } count('io'); });
+io.observe(document.getElementById('car'));
+for (const q of ['(max-width: 1100px)', '(orientation: portrait)']) matchMedia(q).addEventListener('change', (e) => count(e.matches ? 'mq-matched' : 'mq'));
+layout();
+window.__reset = () => { for (const k in ev) delete ev[k]; };
+</script>

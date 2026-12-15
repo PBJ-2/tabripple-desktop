@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>recreated-field</title>
+<body style="margin:0"><p>a multi-step form: the page re-creates the field and refills it from its own state (like Vue v-if + v-model)</p>
+<button id="b" style="width:120px;height:40px">go</button>
+<div id="host"><textarea id="t" style="width:300px;height:60px"></textarea></div>
+<!--split-->
+<script>
+// 사용자가 누르면 글 칸을 떼어 내고 상태에서 읽은 글로 채운 새 칸을 끼워 넣는다(다음 단계에 갔다 돌아온 폼)
+document.getElementById('b').addEventListener('click', () => {
+  const host = document.getElementById('host');
+  host.textContent = '';
+  const t = document.createElement('textarea');
+  t.id = 't2';
+  t.style.cssText = 'width:300px;height:60px';
+  t.value = 'typed earlier';
+  host.append(t);
+});
+</script>

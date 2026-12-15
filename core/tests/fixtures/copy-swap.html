@@ -1,0 +1,57 @@
+<!doctype html><meta charset="utf-8"><title>copy swapped field</title>
+<!-- 초점을 받으면 같은 자리의 새 입력 칸으로 바꿔 끼우는 검색 칸(위키백과의 검색 칸 같은 것). `?swap=sync`면 초점을 받는 그 순간에,
+     `?swap=late`면 0.4초 뒤에(검색 모듈을 받아 온 뒤) 바꾼다. 새 칸은 옛 칸의 값을 옮기지 않는다.
+     `&lab=sec`이면 새 칸은 `aria-labelledby`로 "Security code"라는 라벨을 단다(이름·id·안내 글은 평범하다).
+     `&w=400`이면 새 칸이 같은 왼쪽 끝에서 400px로 넓다(옛 칸은 300px).
+     `&lab=title`이면 처음 칸(`#q`)이 title로만 "Security code"라는 이름을 단다. `?swap=none`이면 바꿔 끼우지 않는다.
+     바꿔 끼우는 것이 아닌 것: `?swap=chat`이면 0.4초 뒤 상담 창이 열려 검색 칸에 걸친 제 입력 칸(`#ci`)에 초점을 가져간다(검색 칸은 그대로 있다).
+     `?swap=hide`면 초점을 받는 그 순간 검색 칸을 숨기고 같은 자리에 textarea(`#ta`)를 두어 초점을 준다(다른 종류의 칸) -->
+<style>
+body{margin:0;font:18px sans-serif}
+.f{position:absolute;left:40px;top:40px;width:300px;height:36px;box-sizing:border-box;font:18px sans-serif}
+#seclab{position:absolute;left:40px;top:10px}
+</style>
+<input id="q" class="f" type="search" placeholder="Search the site" autocomplete="off">
+<script>
+window.R = {};
+const mode =(/[?&]swap=(\w+)/.exec(location.search) || [])[1];
+const sec = /[?&]lab=sec/.test(location.search);
+const q = document.getElementById('q');
+if (/[?&]lab=title/.test(location.search)) q.title = 'Security code';
+q.addEventListener('focus', () => {
+  if (mode === 'none') return;
+  if (mode === 'chat') {
+    setTimeout(() => {
+      document.body.insertAdjacentHTML('beforeend', '<div id="chat" style="position:absolute;left:200px;top:30px;width:340px;height:200px;background:#fff;border:1px solid #888">' +
+        '<input id="ci" type="text" placeholder="Ask us anything" style="position:absolute;left:10px;top:20px;width:300px;height:30px"></div>');
+      document.getElementById('ci').focus();
+    }, 400);
+    return;
+  }
+  if (mode === 'hide') {
+    const t = document.createElement('textarea');
+    t.id = 'ta'; t.className = 'f';
+    document.body.appendChild(t);
+    q.style.display = 'none';
+    t.focus();
+    return;
+  }
+  const go = () => {
+    const n = document.createElement('input');
+    n.id = 'q2'; n.className = 'f'; n.type = 'search'; n.placeholder = 'Search the site';
+    n.setAttribute('autocomplete', 'off'); n.setAttribute('aria-autocomplete', 'list'); n.setAttribute('role', 'combobox');
+    const w = (/[?&]w=(\d+)/.exec(location.search) || [])[1];
+    if (w) n.style.width = w + 'px';
+    if (sec) {
+      const l = document.createElement('span');
+      l.id = 'seclab'; l.textContent = 'Security code';
+      document.body.appendChild(l);
+      n.setAttribute('aria-labelledby', 'seclab');
+    }
+    q.replaceWith(n);
+    n.focus();
+  };
+  if (mode === 'sync') go(); else setTimeout(go, 400);
+}, { once: true });
+</script>
+<div style="height:1200px"></div>

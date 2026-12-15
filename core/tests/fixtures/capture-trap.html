@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><title>capture trap</title>
+<body style="margin:0"><p style="font:24px sans-serif">a page whose capture interfaces cannot be read without running its code</p>
+<script>
+  // 카메라·마이크 인터페이스 전역을 부작용이 있는 게터로 바꾼다: 컨트롤러는 살아 있는 캡처 스트림이 있는지 끝내 알 수 없다(`sense::hidden_live`가 Unknown).
+  // 소리는 페이지 밖(Media·WebAudio 도메인)에서 보므로 이 덫과 상관없이 조용한 것으로 확인된다. 실제 큰 문서 편집기에서 힙 훑기가 한도를 넘는 것과 같은 상태다.
+  let reads = 0;
+  for (const n of ['MediaStream', 'MediaStreamTrack']) {
+    const v = window[n];
+    Object.defineProperty(window, n, { configurable: true, enumerable: false, get() { reads++; return v; }, set(x) {} });
+  }
+</script>

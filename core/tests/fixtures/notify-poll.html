@@ -1,0 +1,22 @@
+<!doctype html><meta charset="utf-8"><title>notify poll</title>
+<body style="margin:0"><p style="font:24px sans-serif">a webmail without web push: it asks the server for new mail every second</p>
+<script>
+  // 웹 푸시 구독 없이 알림을 띄우는 웹메일처럼 숨겨져 있어도 서버에 새 소식을 묻는다(GET). `stop()`이면 묻기를 그만둔다.
+  // `worker=1`이면 전용 워커가 POST로 묻는다(GraphQL 읽기처럼 본문을 싣고 응답 본문을 받는다): 그 일은 탭 세션에는 보이지 않는다.
+  const q = new URLSearchParams(location.search);
+  const every = Number(q.get('every') || 1000);
+  window.__polls = 0;
+  let halt;
+  if (q.get('worker') === '1') {
+    const code = `let t = setInterval(() => { fetch(${JSON.stringify(location.origin)} + '/blank.html?mail=' + Date.now(), { method: 'POST', body: '{"query":"inbox"}' })
+      .then((r) => r.text()).then(() => postMessage(1)).catch(() => postMessage(1)); }, ${every});
+      onmessage = () => { clearInterval(t); postMessage('stopped'); };`;
+    const w = new Worker(URL.createObjectURL(new Blob([code], { type: 'text/javascript' })));
+    w.onmessage = (e) => { if (e.data === 1) window.__polls++; };
+    halt = () => w.postMessage('stop');
+  } else {
+    const timer = setInterval(() => { window.__polls++; fetch('/blank.html?mail=' + Date.now()).catch(() => {}); }, every);
+    halt = () => clearInterval(timer);
+  }
+  window.stop = () => { halt(); return true; };
+</script>

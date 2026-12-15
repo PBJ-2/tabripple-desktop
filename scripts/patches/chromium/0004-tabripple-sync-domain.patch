@@ -1,0 +1,2891 @@
+diff --git a/chrome/browser/devtools/BUILD.gn b/chrome/browser/devtools/BUILD.gn
+index b754a843cd..5b4e703f08 100644
+--- a/chrome/browser/devtools/BUILD.gn
++++ b/chrome/browser/devtools/BUILD.gn
+@@ -45,6 +45,8 @@ if (enable_devtools_frontend) {
+     "protocol/storage.h",
+     "protocol/system_info.cc",
+     "protocol/system_info.h",
++    "protocol/tab_ripple_sync.cc",
++    "protocol/tab_ripple_sync.h",
+     "protocol/web_mcp.cc",
+     "protocol/web_mcp.h",
+   ]
+@@ -75,6 +77,8 @@ action("concatenate_protocols") {
+   outputs = [ output_file ]
+ 
+   args = [ rebase_path(_blink_protocol_path, root_build_dir) ]
++  inputs += [ "tab_ripple_sync.pdl" ]
++  args += [ rebase_path("tab_ripple_sync.pdl", root_build_dir) ]
+   if (is_chromeos) {
+     inputs += [ "cros_protocol.pdl" ]
+     args += [ rebase_path("cros_protocol.pdl", root_build_dir) ]
+@@ -481,6 +485,8 @@ static_library("devtools") {
+       "protocol/storage_handler.h",
+       "protocol/system_info_handler.cc",
+       "protocol/system_info_handler.h",
++      "protocol/tab_ripple_sync_handler.cc",
++      "protocol/tab_ripple_sync_handler.h",
+       "protocol/target_handler.cc",
+       "protocol/target_handler.h",
+       "protocol/webmcp_handler.cc",
+diff --git a/chrome/browser/devtools/chrome_devtools_session.cc b/chrome/browser/devtools/chrome_devtools_session.cc
+index a93a5d26c1..0900003bdc 100644
+--- a/chrome/browser/devtools/chrome_devtools_session.cc
++++ b/chrome/browser/devtools/chrome_devtools_session.cc
+@@ -24,6 +24,8 @@
+ #include "chrome/browser/devtools/protocol/security_handler.h"
+ #include "chrome/browser/devtools/protocol/storage_handler.h"
+ #include "chrome/browser/devtools/protocol/system_info_handler.h"
++#include "chrome/browser/devtools/protocol/tab_ripple_sync_handler.h"
++#include "content/public/browser/tab_ripple_sync_pipe.h"
+ #include "chrome/browser/devtools/protocol/target_handler.h"
+ #include "chrome/browser/devtools/protocol/webmcp_handler.h"
+ #include "chrome/common/chrome_switches.h"
+@@ -53,6 +55,11 @@ ChromeDevToolsSession::ChromeDevToolsSession(
+     content::DevToolsAgentHostClientChannel* channel)
+     : ChromeDevToolsSessionBase(channel) {
+   content::DevToolsAgentHost* agent_host = channel->GetAgentHost();
++  if (agent_host->GetType() == content::DevToolsAgentHost::kTypeBrowser &&
++      content::IsTabRippleSyncPipe(agent_host, channel->GetClient())) {
++    tab_ripple_sync_handler_ =
++        std::make_unique<TabRippleSyncHandler>(dispatcher());
++  }
+   if (agent_host->GetWebContents() &&
+       (agent_host->GetType() == content::DevToolsAgentHost::kTypePage ||
+        agent_host->GetType() == ChromeDevToolsManagerDelegate::kTypeApp)) {
+diff --git a/chrome/browser/devtools/chrome_devtools_session.h b/chrome/browser/devtools/chrome_devtools_session.h
+index f703912a1b..efef8a4f26 100644
+--- a/chrome/browser/devtools/chrome_devtools_session.h
++++ b/chrome/browser/devtools/chrome_devtools_session.h
+@@ -25,6 +25,7 @@ class PWAHandler;
+ class SecurityHandler;
+ class StorageHandler;
+ class SystemInfoHandler;
++class TabRippleSyncHandler;
+ class TargetHandler;
+ class WebMCPHandler;
+ class WindowManagerHandler;
+@@ -53,6 +54,7 @@ class ChromeDevToolsSession : public ChromeDevToolsSessionBase {
+   std::unique_ptr<SecurityHandler> security_handler_;
+   std::unique_ptr<StorageHandler> storage_handler_;
+   std::unique_ptr<SystemInfoHandler> system_info_handler_;
++  std::unique_ptr<TabRippleSyncHandler> tab_ripple_sync_handler_;
+   std::unique_ptr<TargetHandler> target_handler_;
+   std::unique_ptr<WebMCPHandler> webmcp_handler_;
+ #if BUILDFLAG(IS_CHROMEOS)
+diff --git a/chrome/browser/devtools/inspector_protocol_config.json b/chrome/browser/devtools/inspector_protocol_config.json
+index c972f74e20..a6453006e0 100644
+--- a/chrome/browser/devtools/inspector_protocol_config.json
++++ b/chrome/browser/devtools/inspector_protocol_config.json
+@@ -53,6 +53,10 @@
+                 "include_events": ["privateVerificationTokensUpdated"],
+                 "async": ["runBounceTrackingMitigations", "getPrivateVerificationTokens", "clearPrivateVerificationTokens", "deletePrivateVerificationToken"]
+             },
++            {
++                "domain": "TabRippleSync",
++                "async": [ "getLogins", "addLogin", "updateLogin", "removeLogin", "addSyncedVisits", "addSyncedPages", "getVisits", "deleteVisits", "getDefaultSearch", "setDefaultSearch", "getAddresses", "saveAddress", "removeAddress" ]
++            },
+             {
+                 "domain": "SystemInfo",
+                 "include": ["getFeatureState"]
+diff --git a/chrome/browser/devtools/protocol/tab_ripple_sync_handler.cc b/chrome/browser/devtools/protocol/tab_ripple_sync_handler.cc
+new file mode 100644
+index 0000000000..247bc11cb9
+--- /dev/null
++++ b/chrome/browser/devtools/protocol/tab_ripple_sync_handler.cc
+@@ -0,0 +1,1879 @@
++// TabRipple: CDP domain TabRippleSync (see tab_ripple_sync.pdl).
++
++#include "chrome/browser/devtools/protocol/tab_ripple_sync_handler.h"
++
++#include <algorithm>
++#include <array>
++#include <map>
++#include <set>
++#include <vector>
++#include <string_view>
++#include <optional>
++#include <string>
++#include <utility>
++
++#include "base/functional/bind.h"
++#include "base/location.h"
++#include "base/memory/raw_ptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/strings/string_number_conversions.h"
++#include "base/strings/string_util.h"
++#include "base/strings/utf_string_conversions.h"
++#include "base/time/time.h"
++#include "base/uuid.h"
++#include "chrome/browser/autofill/personal_data_manager_factory.h"
++#include "chrome/browser/browser_process.h"
++#include "components/autofill/core/browser/data_manager/personal_data_manager.h"
++#include "components/autofill/core/browser/data_model/addresses/autofill_i18n_api.h"
++#include "components/autofill/core/browser/data_model/addresses/autofill_profile.h"
++#include "components/autofill/core/browser/field_types.h"
++#include "chrome/browser/history/history_service_factory.h"
++#include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/tab_ripple_sync_pipe.h"
++#include "content/public/browser/web_contents.h"
++#include "components/history/core/browser/history_backend.h"
++#include "components/history/core/browser/history_database.h"
++#include "components/history/core/browser/history_db_task.h"
++#include "components/history/core/browser/history_types.h"
++#include "components/history/core/browser/url_row.h"
++#include "ui/base/page_transition_types.h"
++#include "chrome/browser/password_manager/factories/profile_password_store_factory.h"
++#include "chrome/browser/profiles/profile.h"
++#include "chrome/browser/profiles/profile_manager.h"
++#include "chrome/browser/search_engines/template_url_prepopulate_data_resolver_factory.h"
++#include "chrome/browser/search_engines/template_url_service_factory.h"
++#include "components/search_engines/default_search_manager.h"
++#include "components/search_engines/template_url.h"
++#include "components/search_engines/template_url_data.h"
++#include "components/search_engines/template_url_prepopulate_data_resolver.h"
++#include "components/keyed_service/core/service_access_type.h"
++#include "crypto/hash.h"
++#include "components/password_manager/core/browser/password_form.h"
++#include "components/password_manager/core/browser/password_store/password_form_converters.h"
++#include "components/password_manager/core/browser/password_store/password_store_change.h"
++#include "components/password_manager/core/browser/password_store/password_store_consumer.h"
++#include "components/password_manager/core/browser/password_store/stored_credential.h"
++#include "url/gurl.h"
++
++namespace {
++
++using password_manager::PasswordForm;
++using password_manager::StoredCredential;
++using protocol::Response;
++
++// Revision 2: updateLogin and removeLogin take the digests of the password and
++// note the caller read. Revision 3: addLogin, updateLogin and removeLogin
++// answer success only after a read of the store shows the row as the write
++// planned it. Revision 4: getDefaultSearch, setDefaultSearch and the
++// defaultSearchChanged event. Revision 5: getAddresses, saveAddress,
++// removeAddress and the addressesChanged event. Revision 6: getVisits,
++// deleteVisits, the at, echo and rangeless fields of the historyDeleted event,
++// and an addSyncedVisits that skips a visit the history already has. Revision
++// 7: deleteVisits removes exactly the visits it lists (no redirect chains) and
++// counts them, addSyncedPages, markAgentTab, the requested field of
++// historyDeleted, and a synced visit already held under another fragment of
++// the page is skipped. Revision 8: getVisits takes everyVisit (every stored
++// visit of a web page, redirect parents and hidden ones too), deleteVisits is
++// on disk before it answers and no visit that shares its time with the last
++// one of a chunk is skipped, and getVisits does not cut a page among visits of
++// one time. enable reports this number. The app refuses a bridge that reports
++// less than a type needs.
++constexpr int kRevision = 8;
++
++// A UTF-8 limit for each of username, password and note. The records the other
++// platforms accept hold at most 8,192 UTF-16 units of note, which is 24,576
++// bytes of UTF-8 (three bytes per unit for CJK text). Chrome's own store has
++// no smaller limit.
++constexpr size_t kMaxText = 32 * 1024;
++
++// The unique key of a login, normalized so keys from the protocol and keys
++// from the store compare equal.
++struct Key {
++  std::string realm;
++  std::string url;
++  std::u16string username_element;
++  std::u16string username_value;
++  std::u16string password_element;
++  bool operator==(const Key&) const = default;
++};
++
++Key KeyOf(const StoredCredential& c) {
++  return {c.signon_realm, c.url.spec(), c.username_element, c.username_value,
++          c.password_element};
++}
++
++Key KeyOf(protocol::TabRippleSync::LoginKey& k) {
++  return {k.GetSignonRealm(), GURL(k.GetUrl()).spec(),
++          base::UTF8ToUTF16(k.GetUsernameElement()),
++          base::UTF8ToUTF16(k.GetUsernameValue()),
++          base::UTF8ToUTF16(k.GetPasswordElement())};
++}
++
++std::unique_ptr<protocol::TabRippleSync::LoginKey> ToProtocolKey(
++    const StoredCredential& c) {
++  return protocol::TabRippleSync::LoginKey::Create()
++      .SetSignonRealm(c.signon_realm)
++      .SetUrl(c.url.spec())
++      .SetUsernameElement(base::UTF16ToUTF8(c.username_element))
++      .SetUsernameValue(base::UTF16ToUTF8(c.username_value))
++      .SetPasswordElement(base::UTF16ToUTF8(c.password_element))
++      .Build();
++}
++
++double Millis(base::Time t) {
++  return t.is_null() ? 0.0
++                     : static_cast<double>(t.InMillisecondsSinceUnixEpoch());
++}
++
++base::Time FromMillis(double ms) {
++  return ms > 0 ? base::Time::FromMillisecondsSinceUnixEpoch(
++                      static_cast<int64_t>(ms))
++                : base::Time();
++}
++
++std::unique_ptr<protocol::TabRippleSync::Login> ToProtocolLogin(
++    const StoredCredential& c) {
++  return protocol::TabRippleSync::Login::Create()
++      .SetSignonRealm(c.signon_realm)
++      .SetUrl(c.url.spec())
++      .SetScheme(static_cast<int>(c.scheme))
++      .SetUsernameElement(base::UTF16ToUTF8(c.username_element))
++      .SetUsernameValue(base::UTF16ToUTF8(c.username_value))
++      .SetPasswordElement(base::UTF16ToUTF8(c.password_element))
++      .SetPasswordValue(base::UTF16ToUTF8(c.password_value.value()))
++      .SetDateCreated(Millis(c.date_created))
++      .SetDateLastUsed(Millis(c.date_last_used))
++      .SetDatePasswordModified(Millis(c.date_password_modified))
++      .SetAction(c.action.spec())
++      .SetNote(base::UTF16ToUTF8(c.GetPasswordNote()))
++      .SetBlockedByUser(c.blocked_by_user)
++      .Build();
++}
++
++// Validates a login from the protocol and converts it. Error text never
++// includes values.
++std::optional<StoredCredential> FromProtocolLogin(
++    protocol::TabRippleSync::Login& in,
++    std::string* error) {
++  StoredCredential c;
++  GURL url(in.GetUrl());
++  if (in.GetSignonRealm().empty() || !url.is_valid()) {
++    *error = "Invalid signon realm or url";
++    return std::nullopt;
++  }
++  if (in.GetScheme() < 0 ||
++      in.GetScheme() > static_cast<int>(PasswordForm::Scheme::kMaxValue)) {
++    *error = "Invalid scheme";
++    return std::nullopt;
++  }
++  if (in.GetUsernameValue().size() > kMaxText ||
++      in.GetPasswordValue().size() > kMaxText ||
++      in.GetNote("").size() > kMaxText) {
++    *error = "Value too long";
++    return std::nullopt;
++  }
++  c.signon_realm = in.GetSignonRealm();
++  c.url = url;
++  c.scheme = static_cast<PasswordForm::Scheme>(in.GetScheme());
++  c.username_element = base::UTF8ToUTF16(in.GetUsernameElement());
++  c.username_value = base::UTF8ToUTF16(in.GetUsernameValue());
++  c.password_element = base::UTF8ToUTF16(in.GetPasswordElement());
++  c.password_value = password_manager::PasswordString(
++      base::UTF8ToUTF16(in.GetPasswordValue()));
++  c.date_created = FromMillis(in.GetDateCreated());
++  if (c.date_created.is_null()) {
++    c.date_created = base::Time::Now();
++  }
++  c.date_last_used = FromMillis(in.GetDateLastUsed(0));
++  c.date_password_modified = FromMillis(in.GetDatePasswordModified(0));
++  if (c.date_password_modified.is_null()) {
++    c.date_password_modified = c.date_created;
++  }
++  if (in.HasAction() && !in.GetAction("").empty()) {
++    c.action = GURL(in.GetAction(""));
++  }
++  c.blocked_by_user = in.GetBlockedByUser(false);
++  const std::u16string note = base::UTF8ToUTF16(in.GetNote(""));
++  if (!note.empty()) {
++    c.SetPasswordNote(note);
++  }
++  c.in_store = PasswordForm::Store::kProfileStore;
++  return c;
++}
++
++// Lowercase hex SHA-256 of the UTF-8 form of a password or note.
++std::string Sha256Hex(const std::u16string& value) {
++  const std::string utf8 = base::UTF16ToUTF8(value);
++  const std::array<uint8_t, crypto::hash::kSha256Size> digest =
++      crypto::hash::Sha256(std::string_view(utf8));
++  return base::HexEncodeLower(digest);
++}
++
++// Whether the stored login still has the password and note the caller read.
++// An absent digest is not checked. A mismatch means the user changed this
++// login after the caller read it, so the caller's edit is stale.
++bool MatchesExpected(const StoredCredential& c,
++                     const std::optional<std::string>& password_sha256,
++                     const std::optional<std::string>& note_sha256) {
++  return (!password_sha256 ||
++          base::ToLowerASCII(*password_sha256) ==
++              Sha256Hex(c.password_value.value())) &&
++         (!note_sha256 || base::ToLowerASCII(*note_sha256) ==
++                              Sha256Hex(c.GetPasswordNote()));
++}
++
++const StoredCredential* Find(const std::vector<StoredCredential>& logins,
++                             const Key& key) {
++  auto it = std::ranges::find_if(
++      logins, [&](const StoredCredential& c) { return KeyOf(c) == key; });
++  return it == logins.end() ? nullptr : &*it;
++}
++
++// The password and note of a stored login. Compared after a write to tell what
++// the store holds now; never logged.
++struct Values {
++  std::u16string password;
++  std::u16string note;
++  bool operator==(const Values&) const = default;
++};
++
++Values ValuesOf(const StoredCredential& c) {
++  return {c.password_value.value(), c.GetPasswordNote()};
++}
++
++// The store has no compare-and-swap, so the check that the row is still the one
++// the caller read and the write that follows cannot be one step. The bridge
++// narrows the gap (the check runs on the read that is delivered right before
++// the write is queued) and then closes it from the other side: after the write
++// it reads again and answers success only when the row is as planned.
++//   "Write not applied": the row is still as it was before the write (the
++//                        store did not persist it).
++//   "Login changed":     the row is neither planned nor as before: someone
++//                        else wrote it meanwhile. The bridge never writes
++//                        again, so the other writer's value stands and the
++//                        caller sees it as a local edit on its next read.
++Response WriteNotApplied(bool as_before) {
++  return Response::ServerError(as_before ? "Write not applied"
++                                         : "Login changed");
++}
++
++Profile* DefaultProfile() {
++  ProfileManager* manager =
++      g_browser_process ? g_browser_process->profile_manager() : nullptr;
++  if (!manager) {
++    return nullptr;
++  }
++  for (Profile* profile : manager->GetLoadedProfiles()) {
++    if (!profile->IsOffTheRecord() &&
++        profile->GetPath().BaseName() == ProfileManager::GetInitialProfileDir()) {
++      return profile;
++    }
++  }
++  return nullptr;
++}
++
++history::HistoryService* GetHistory() {
++  Profile* profile = DefaultProfile();
++  return profile ? HistoryServiceFactory::GetForProfile(
++                       profile, ServiceAccessType::EXPLICIT_ACCESS)
++                 : nullptr;
++}
++
++// One page of another device with the times of its visits.
++struct SyncedPage {
++  GURL url;
++  std::u16string title;
++  std::string originator;
++  std::vector<base::Time> times;
++};
++
++// Adds the visits of some pages from other devices on the history thread, where
++// the backend's synced-visit path (the one History Sync uses) is reachable.
++class AddSyncedPagesTask : public history::HistoryDBTask {
++ public:
++  using Done = base::OnceCallback<void(std::vector<int>)>;
++
++  AddSyncedPagesTask(std::vector<SyncedPage> pages, Done done)
++      : pages_(std::move(pages)), done_(std::move(done)) {}
++
++  bool RunOnDBThread(history::HistoryBackend* backend,
++                     history::HistoryDatabase* db) override {
++    for (const SyncedPage& page : pages_) {
++      added_.push_back(AddPage(backend, db, page));
++    }
++    return true;
++  }
++
++  void DoneRunOnMainThread() override { std::move(done_).Run(std::move(added_)); }
++
++ private:
++  // Whether the history already holds this visit: the same originator and
++  // visit id at the very time, of the same page whatever its fragment. Two
++  // pages of one device can have a visit at the same time (the steps of a
++  // redirect chain share one), so the visits at that time are all looked at,
++  // not only the one the originator's id finds first.
++  static bool HasVisit(history::HistoryDatabase* db,
++                       const SyncedPage& page,
++                       const history::VisitRow& visit) {
++    if (!db) {
++      return false;
++    }
++    history::VisitVector at;
++    if (!db->GetAllVisitsInRange(visit.visit_time,
++                                 visit.visit_time + base::Microseconds(1),
++                                 std::nullopt, 0, &at)) {
++      return false;
++    }
++    for (const history::VisitRow& have : at) {
++      if (have.originator_cache_guid != visit.originator_cache_guid ||
++          have.originator_visit_id != visit.originator_visit_id) {
++        continue;
++      }
++      history::URLRow have_url;
++      if (db->GetURLRow(have.url_id, &have_url) &&
++          have_url.url().EqualsIgnoringRef(page.url)) {
++        return true;
++      }
++    }
++    return false;
++  }
++
++  // The backend adds a visit every time it is asked. A visit this device
++  // already has (same originator, same id, same page whatever its fragment) is
++  // skipped: a page whose address changed its fragment does not get its visits
++  // a second time. Calling again with the same times adds nothing.
++  static int AddPage(history::HistoryBackend* backend,
++                     history::HistoryDatabase* db,
++                     const SyncedPage& page) {
++    int added = 0;
++    for (base::Time time : page.times) {
++      history::VisitRow visit;
++      visit.visit_time = time;
++      // The chain flags are what makes a visit visible: without CHAIN_END the
++      // history queries (search, the history page, suggestions) skip it.
++      visit.transition = ui::PageTransitionFromInt(
++          ui::PAGE_TRANSITION_LINK | ui::PAGE_TRANSITION_CHAIN_START |
++          ui::PAGE_TRANSITION_CHAIN_END);
++      visit.originator_cache_guid = page.originator;
++      // A stable per-device id for this visit (the other device's visit time).
++      visit.originator_visit_id =
++          time.ToDeltaSinceWindowsEpoch().InMicroseconds();
++      visit.is_known_to_sync = true;
++      if (HasVisit(db, page, visit)) {
++        continue;
++      }
++      if (backend->AddSyncedVisit(page.url, page.title, /*hidden=*/false, visit,
++                                  std::nullopt, std::nullopt)) {
++        ++added;
++      }
++    }
++    return added;
++  }
++
++  std::vector<SyncedPage> pages_;
++  Done done_;
++  std::vector<int> added_;
++};
++
++// One stored page of getVisits: the visits of a URL in the range examined.
++struct VisitedPage {
++  GURL url;
++  std::u16string title;
++  std::vector<double> times;
++};
++
++// How many stored visits one getVisits call examines.
++constexpr int kVisitPage = 5000;
++
++// Reads visits on the history thread. A visit counts when a person would see it
++// in the history page: the end of a redirect chain in the main frame, not a
++// keyword-generated one, to a visible http(s) page. With local_only a visit that
++// came from another device (an originator guid, SOURCE_SYNCED) and a visit made
++// in an agent window (SOURCE_ACTOR) do not: these are the ones the app uploads.
++// With every_visit every stored visit of an http(s) page counts, the redirect
++// parents, the subframe ones and the ones of hidden rows too: the way to ask
++// whether any visit of a page is left.
++class GetVisitsTask : public history::HistoryDBTask {
++ public:
++  using Done =
++      base::OnceCallback<void(std::vector<VisitedPage>,
++                              int,
++                              std::optional<base::Time>)>;
++
++  GetVisitsTask(base::Time begin,
++                base::Time end,
++                bool local_only,
++                bool every_visit,
++                Done done)
++      : begin_(begin),
++        end_(end),
++        local_only_(local_only),
++        every_visit_(every_visit),
++        done_(std::move(done)) {}
++
++  bool RunOnDBThread(history::HistoryBackend*,
++                     history::HistoryDatabase* db) override {
++    if (!db) {
++      return true;
++    }
++    history::VisitVector visits;
++    db->GetAllVisitsInRange(begin_, end_, std::nullopt, kVisitPage, &visits);
++    if (static_cast<int>(visits.size()) >= kVisitPage) {
++      // A full page can end among visits of one time (the steps of a redirect
++      // chain share one). The next call starts at the time this one stopped at,
++      // so the visits at that time are left for it: none is skipped and none is
++      // read twice. A page that is all one time cannot be cut: it is read whole
++      // and the next call starts a microsecond later.
++      const base::Time stopped_at = visits.back().visit_time;
++      auto first_at = std::find_if(
++          visits.begin(), visits.end(), [&](const history::VisitRow& visit) {
++            return visit.visit_time == stopped_at;
++          });
++      if (first_at != visits.begin()) {
++        visits.erase(first_at, visits.end());
++        next_ = stopped_at;
++      } else {
++        next_ = stopped_at + base::Microseconds(1);
++      }
++    }
++    history::VisitSourceMap sources;
++    if (local_only_) {
++      db->GetVisitsSource(visits, &sources);
++    }
++    examined_ = static_cast<int>(visits.size());
++    // url_id -> index into pages_, or -1 for a URL that does not count.
++    std::map<history::URLID, int> index;
++    for (const history::VisitRow& visit : visits) {
++      if (!every_visit_ &&
++          (!(static_cast<int>(visit.transition) &
++             ui::PAGE_TRANSITION_CHAIN_END) ||
++           !ui::PageTransitionIsMainFrame(visit.transition) ||
++           ui::PageTransitionCoreTypeIs(
++               visit.transition, ui::PAGE_TRANSITION_KEYWORD_GENERATED))) {
++        continue;
++      }
++      if (local_only_) {
++        if (!visit.originator_cache_guid.empty()) {
++          continue;
++        }
++        auto source = sources.find(visit.visit_id);
++        if (source != sources.end() &&
++            (source->second == history::SOURCE_SYNCED ||
++             source->second == history::SOURCE_ACTOR)) {
++          continue;
++        }
++      }
++      auto found = index.find(visit.url_id);
++      if (found == index.end()) {
++        history::URLRow row;
++        int at = -1;
++        if (db->GetURLRow(visit.url_id, &row) &&
++            (every_visit_ || !row.hidden()) && row.url().is_valid() &&
++            row.url().SchemeIsHTTPOrHTTPS()) {
++          at = static_cast<int>(pages_.size());
++          pages_.push_back({row.url(), row.title(), {}});
++        }
++        found = index.emplace(visit.url_id, at).first;
++      }
++      if (found->second >= 0) {
++        pages_[found->second].times.push_back(
++            visit.visit_time.InMillisecondsFSinceUnixEpoch());
++      }
++    }
++    return true;
++  }
++
++  void DoneRunOnMainThread() override {
++    std::optional<base::Time> next;
++    if (!next_.is_null()) {
++      next = next_;
++    }
++    std::move(done_).Run(std::move(pages_), examined_, next);
++  }
++
++ private:
++  base::Time begin_;
++  base::Time end_;
++  bool local_only_;
++  bool every_visit_;
++  Done done_;
++  std::vector<VisitedPage> pages_;
++  int examined_ = 0;
++  // Where the next call starts, null when this one reached the end.
++  base::Time next_;
++};
++
++// Deletes exactly the visits that match: in [begin, end), of the pages named
++// (an address without its fragment; every stored address that equals it or
++// continues with a fragment counts), and only the ones another device made when
++// asked. The visits are listed and then removed by id, so nothing outside the
++// list goes: not the redirect chain a visit belongs to, not another page, not
++// another time. Works through the range a chunk at a time. A chunk that ends
++// among visits of one time does not lose the rest of them: the next chunk starts
++// at that time, and the visits already looked at are skipped by id.
++class DeleteVisitsTask : public history::HistoryDBTask {
++ public:
++  using Done = base::OnceCallback<void(int)>;
++
++  DeleteVisitsTask(base::Time begin,
++                   base::Time end,
++                   std::optional<std::set<GURL>> keys,
++                   bool synced_only,
++                   Done done)
++      : cursor_(begin),
++        end_(end),
++        keys_(std::move(keys)),
++        synced_only_(synced_only),
++        done_(std::move(done)) {}
++
++  bool RunOnDBThread(history::HistoryBackend* backend,
++                     history::HistoryDatabase* db) override {
++    if (!db) {
++      return true;
++    }
++    history::VisitVector visits;
++    db->GetAllVisitsInRange(cursor_, end_, std::nullopt, kDeleteChunk, &visits);
++    history::VisitVector doomed;
++    for (const history::VisitRow& visit : visits) {
++      if (visit.visit_time == cursor_ && looked_at_.contains(visit.visit_id)) {
++        continue;
++      }
++      if (synced_only_ && visit.originator_cache_guid.empty()) {
++        continue;
++      }
++      if (keys_ && !PageMatches(db, visit.url_id)) {
++        continue;
++      }
++      doomed.push_back(visit);
++    }
++    if (!doomed.empty() && backend->RemoveVisitsExactly(
++                               doomed, history::DeletionInfo::Reason::kTabRippleSync)) {
++      deleted_ += static_cast<int>(doomed.size());
++    }
++    if (static_cast<int>(visits.size()) < kDeleteChunk) {
++      return true;
++    }
++    // Another chunk: the visits listed were handled (removed or not wanted).
++    // It starts at the time of the last one, not after it, so a visit of that
++    // very time that did not fit is not skipped; the ones of that time already
++    // looked at are remembered by id. A chunk that is all one time cannot make
++    // progress this way and moves on a microsecond.
++    const base::Time last = visits.back().visit_time;
++    if (last == cursor_) {
++      looked_at_.clear();
++      cursor_ = last + base::Microseconds(1);
++      return false;
++    }
++    looked_at_.clear();
++    for (const history::VisitRow& visit : visits) {
++      if (visit.visit_time == last) {
++        looked_at_.insert(visit.visit_id);
++      }
++    }
++    cursor_ = last;
++    return false;
++  }
++
++  void DoneRunOnMainThread() override { std::move(done_).Run(deleted_); }
++
++ private:
++  static constexpr int kDeleteChunk = 5000;
++
++  bool PageMatches(history::HistoryDatabase* db, history::URLID url_id) {
++    auto found = page_of_url_.find(url_id);
++    if (found != page_of_url_.end()) {
++      return found->second;
++    }
++    history::URLRow row;
++    bool match = false;
++    if (db->GetURLRow(url_id, &row)) {
++      GURL::Replacements without_ref;
++      without_ref.ClearRef();
++      match = keys_->contains(row.url().ReplaceComponents(without_ref));
++    }
++    page_of_url_[url_id] = match;
++    return match;
++  }
++
++  base::Time cursor_;
++  // The ids of the visits at cursor_ that an earlier chunk already looked at.
++  std::set<history::VisitID> looked_at_;
++  base::Time end_;
++  // The page keys without a fragment; empty (no value) means every page.
++  std::optional<std::set<GURL>> keys_;
++  bool synced_only_;
++  Done done_;
++  std::map<history::URLID, bool> page_of_url_;
++  int deleted_ = 0;
++};
++
++// The end of a deletion range as the history service reports it: a null end
++// and the largest time both mean no end.
++base::Time NormalEnd(base::Time end) {
++  return end.is_null() ? base::Time::Max() : end;
++}
++
++// Whether a policy or an extension decides the default search engine. The user
++// cannot change it then, and writing the user's choice would have no effect.
++bool SearchIsManaged(TemplateURLService* service) {
++  const auto source =
++      service->GetDefaultSearchManager()->GetDefaultSearchEngineSource();
++  return source == DefaultSearchManager::FROM_POLICY ||
++         source == DefaultSearchManager::FROM_EXTENSION;
++}
++
++// The prepopulate id of the current default; 0 for an engine that is not a
++// prepopulated one, nullopt when there is none.
++std::optional<int> DefaultSearchId(TemplateURLService* service) {
++  const TemplateURL* turl = service->GetDefaultSearchProvider();
++  if (!turl) {
++    return std::nullopt;
++  }
++  return turl->prepopulate_id();
++}
++
++// ---- Addresses ----
++
++// The fields the app syncs, as Chromium FieldType names. The country comes
++// first: the address model of a profile depends on it.
++constexpr std::array<autofill::FieldType, 6> kAddressFields = {
++    autofill::ADDRESS_HOME_COUNTRY,       autofill::NAME_FULL,
++    autofill::ADDRESS_HOME_STREET_ADDRESS, autofill::ADDRESS_HOME_ZIP,
++    autofill::PHONE_HOME_WHOLE_NUMBER,    autofill::EMAIL_ADDRESS};
++
++// Longest value (UTF-8 bytes) the bridge takes for one field.
++constexpr size_t kMaxAddressValue = 4096;
++
++std::optional<autofill::FieldType> AddressFieldByName(std::string_view name) {
++  for (autofill::FieldType type : kAddressFields) {
++    if (autofill::FieldTypeToStringView(type) == name) {
++      return type;
++    }
++  }
++  return std::nullopt;
++}
++
++// What a field holds now: the raw value (the one the settings page edits and
++// saves), "" when unset.
++std::u16string AddressValue(const autofill::AutofillProfile& profile,
++                            autofill::FieldType type) {
++  return profile.GetRawInfo(type);
++}
++
++std::unique_ptr<protocol::TabRippleSync::Address> ToProtocolAddress(
++    const autofill::AutofillProfile& profile) {
++  auto fields = std::make_unique<
++      protocol::Array<protocol::TabRippleSync::AddressField>>();
++  for (autofill::FieldType type : kAddressFields) {
++    fields->push_back(
++        protocol::TabRippleSync::AddressField::Create()
++            .SetName(std::string(autofill::FieldTypeToStringView(type)))
++            .SetValue(base::UTF16ToUTF8(AddressValue(profile, type)))
++            .Build());
++  }
++  return protocol::TabRippleSync::Address::Create()
++      .SetGuid(profile.guid())
++      .SetFields(std::move(fields))
++      .SetDateModified(Millis(profile.usage_history().modification_date()))
++      .SetDateLastUsed(Millis(profile.usage_history().use_date()))
++      .Build();
++}
++
++// A field list from the protocol: names and values checked, trimmed values.
++// Error text never includes values.
++bool ParseAddressFields(
++    protocol::Array<protocol::TabRippleSync::AddressField>* in,
++    std::vector<std::pair<autofill::FieldType, std::u16string>>* out,
++    std::string* error) {
++  if (!in) {
++    return true;
++  }
++  for (const auto& field : *in) {
++    std::optional<autofill::FieldType> type =
++        AddressFieldByName(field->GetName());
++    if (!type) {
++      *error = "Unknown address field";
++      return false;
++    }
++    if (field->GetValue().size() > kMaxAddressValue) {
++      *error = "Value too long";
++      return false;
++    }
++    std::u16string value;
++    base::TrimWhitespace(base::UTF8ToUTF16(field->GetValue()), base::TRIM_ALL,
++                         &value);
++    if (*type == autofill::ADDRESS_HOME_COUNTRY && !value.empty() &&
++        (value.size() != 2 || !base::IsAsciiAlpha(value[0]) ||
++         !base::IsAsciiAlpha(value[1]))) {
++      *error = "Invalid country";
++      return false;
++    }
++    out->emplace_back(*type, std::move(value));
++  }
++  return true;
++}
++
++bool MatchesExpected(
++    const autofill::AutofillProfile& profile,
++    const std::vector<std::pair<autofill::FieldType, std::u16string>>&
++        expected) {
++  for (const auto& [type, value] : expected) {
++    if (AddressValue(profile, type) != value) {
++      return false;
++    }
++  }
++  return true;
++}
++
++}  // namespace
++
++// Waits for the address data to settle (see `WhenAddressesSettled`).
++class TabRippleSyncHandler::AddressWait {
++ public:
++  AddressWait(TabRippleSyncHandler* owner, base::OnceClosure done)
++      : done_(std::move(done)) {
++    timer_.Start(FROM_HERE, base::Seconds(8),
++                 base::BindOnce(&TabRippleSyncHandler::AddressWaitFinished,
++                                base::Unretained(owner), base::Unretained(this),
++                                true));
++  }
++  base::OnceClosure TakeDone() { return std::move(done_); }
++
++ private:
++  base::OnceClosure done_;
++  base::OneShotTimer timer_;
++};
++
++// Reads the whole store once and reports to `done`. Owned by the handler, so a
++// closed session cancels it.
++class TabRippleSyncHandler::Reader
++    : public password_manager::PasswordStoreConsumer {
++ public:
++  Reader(TabRippleSyncHandler* owner, ReadDone done)
++      : owner_(owner), done_(std::move(done)) {}
++  ~Reader() override = default;
++
++  void Start(password_manager::PasswordStoreInterface* store) {
++    store->GetAllLogins(weak_factory_.GetWeakPtr());
++  }
++
++  void OnGetPasswordStoreResultsOrErrorFrom(
++      password_manager::PasswordStoreInterface*,
++      base::expected<Logins, password_manager::PasswordStoreBackendError>
++          result) override {
++    TabRippleSyncHandler* owner = owner_;
++    ReadDone done = std::move(done_);
++    if (result.has_value()) {
++      std::move(done).Run(true, std::move(result.value()));
++    } else {
++      std::move(done).Run(false, Logins());
++    }
++    owner->ReaderFinished(this);  // Destroys this; nothing may follow.
++  }
++
++ private:
++  raw_ptr<TabRippleSyncHandler> owner_;
++  ReadDone done_;
++  base::WeakPtrFactory<Reader> weak_factory_{this};
++};
++
++TabRippleSyncHandler::TabRippleSyncHandler(protocol::UberDispatcher* dispatcher) {
++  protocol::TabRippleSync::Dispatcher::wire(dispatcher, this);
++  frontend_ = std::make_unique<protocol::TabRippleSync::Frontend>(
++      dispatcher->channel());
++}
++
++TabRippleSyncHandler::~TabRippleSyncHandler() {
++  Disable();
++}
++
++scoped_refptr<password_manager::PasswordStoreInterface>
++TabRippleSyncHandler::GetStore() {
++  Profile* profile = DefaultProfile();
++  if (!profile) {
++    return nullptr;
++  }
++  return ProfilePasswordStoreFactory::GetForProfile(
++      profile, ServiceAccessType::EXPLICIT_ACCESS);
++}
++
++void TabRippleSyncHandler::ReadAll(ReadDone done) {
++  auto store = GetStore();
++  if (!store) {
++    std::move(done).Run(false, Logins());
++    return;
++  }
++  auto reader = std::make_unique<Reader>(this, std::move(done));
++  Reader* raw = reader.get();
++  readers_[raw] = std::move(reader);
++  raw->Start(store.get());
++}
++
++void TabRippleSyncHandler::ReaderFinished(Reader* reader) {
++  readers_.erase(reader);
++}
++
++Response TabRippleSyncHandler::Enable(int* out_revision) {
++  *out_revision = kRevision;
++  auto store = GetStore();
++  if (!store) {
++    return Response::ServerError("Profile store unavailable");
++  }
++  if (observed_store_ != store) {
++    Disable();
++    store->AddObserver(this);
++    observed_store_ = std::move(store);
++  }
++  if (!history_observation_.IsObserving()) {
++    if (history::HistoryService* history = GetHistory()) {
++      history_observation_.Observe(history);
++    }
++  }
++  ObserveSearch();
++  ObserveAddresses();
++  events_enabled_ = true;
++  return Response::Success();
++}
++
++Response TabRippleSyncHandler::Disable() {
++  history_observation_.Reset();
++  search_observation_.Reset();
++  reported_search_id_.reset();
++  events_enabled_ = false;
++  if (observed_store_) {
++    observed_store_->RemoveObserver(this);
++    observed_store_.reset();
++  }
++  return Response::Success();
++}
++
++void TabRippleSyncHandler::GetLogins(
++    std::unique_ptr<GetLoginsCallback> callback) {
++  ReadAll(base::BindOnce(
++      [](std::unique_ptr<GetLoginsCallback> callback, bool ok, Logins logins) {
++        if (!ok) {
++          callback->sendFailure(
++              Response::ServerError("Profile store read failed"));
++          return;
++        }
++        auto out = std::make_unique<
++            protocol::Array<protocol::TabRippleSync::Login>>();
++        out->reserve(logins.size());
++        for (const StoredCredential& c : logins) {
++          out->push_back(ToProtocolLogin(c));
++        }
++        callback->sendSuccess(static_cast<int>(logins.size()), std::move(out));
++      },
++      std::move(callback)));
++}
++
++void TabRippleSyncHandler::AddLogin(
++    std::unique_ptr<protocol::TabRippleSync::Login> login,
++    std::unique_ptr<AddLoginCallback> callback) {
++  std::string error;
++  auto next = FromProtocolLogin(*login, &error);
++  if (!next) {
++    callback->sendFailure(Response::InvalidParams(error));
++    return;
++  }
++  ReadAll(base::BindOnce(
++      [](base::WeakPtr<TabRippleSyncHandler> self,
++         scoped_refptr<password_manager::PasswordStoreInterface> store,
++         StoredCredential next, std::unique_ptr<AddLoginCallback> callback,
++         bool ok, Logins logins) {
++        if (!ok || !self) {
++          callback->sendFailure(
++              Response::ServerError("Profile store read failed"));
++          return;
++        }
++        if (Find(logins, KeyOf(next))) {
++          callback->sendFailure(Response::ServerError("Login already exists"));
++          return;
++        }
++        Key key = KeyOf(next);
++        Values planned = ValuesOf(next);
++        store->AddLogin(
++            std::move(next),
++            base::BindOnce(
++                [](base::WeakPtr<TabRippleSyncHandler> self, Key key,
++                   Values planned, std::unique_ptr<AddLoginCallback> callback) {
++                  if (!self) {
++                    callback->sendFailure(
++                        Response::ServerError("Profile store read failed"));
++                    return;
++                  }
++                  // The store's completion also runs when it dropped the
++                  // login, so only a read can say whether it is there.
++                  self->ReadAll(base::BindOnce(
++                      [](Key key, Values planned,
++                         std::unique_ptr<AddLoginCallback> callback, bool ok,
++                         Logins logins) {
++                        if (!ok) {
++                          callback->sendFailure(Response::ServerError(
++                              "Profile store read failed"));
++                          return;
++                        }
++                        const StoredCredential* row = Find(logins, key);
++                        if (row && ValuesOf(*row) == planned) {
++                          callback->sendSuccess();
++                        } else {
++                          callback->sendFailure(WriteNotApplied(!row));
++                        }
++                      },
++                      std::move(key), std::move(planned), std::move(callback)));
++                },
++                self, std::move(key), std::move(planned), std::move(callback)));
++      },
++      weak_factory_.GetWeakPtr(), GetStore(), std::move(*next),
++      std::move(callback)));
++}
++
++void TabRippleSyncHandler::UpdateLogin(
++    std::unique_ptr<protocol::TabRippleSync::Login> login,
++    std::unique_ptr<protocol::TabRippleSync::LoginKey> old_key,
++    std::optional<std::string> expected_password_sha256,
++    std::optional<std::string> expected_note_sha256,
++    std::unique_ptr<UpdateLoginCallback> callback) {
++  std::string error;
++  auto next = FromProtocolLogin(*login, &error);
++  if (!next) {
++    callback->sendFailure(Response::InvalidParams(error));
++    return;
++  }
++  const Key old = KeyOf(*old_key);
++  ReadAll(base::BindOnce(
++      [](base::WeakPtr<TabRippleSyncHandler> self,
++         scoped_refptr<password_manager::PasswordStoreInterface> store,
++         StoredCredential next, Key old,
++         std::optional<std::string> expected_password_sha256,
++         std::optional<std::string> expected_note_sha256,
++         std::unique_ptr<UpdateLoginCallback> callback, bool ok,
++         Logins logins) {
++        if (!ok || !self) {
++          callback->sendFailure(
++              Response::ServerError("Profile store read failed"));
++          return;
++        }
++        const StoredCredential* current = Find(logins, old);
++        if (!current) {
++          callback->sendFailure(Response::ServerError("Login not found"));
++          return;
++        }
++        if (!MatchesExpected(*current, expected_password_sha256,
++                             expected_note_sha256)) {
++          callback->sendFailure(Response::ServerError("Login changed"));
++          return;
++        }
++        const bool key_changed = !(KeyOf(next) == old);
++        if (key_changed && Find(logins, KeyOf(next))) {
++          callback->sendFailure(Response::ServerError("Login already exists"));
++          return;
++        }
++        // Start from the stored login so Chrome's other metadata survives.
++        StoredCredential updated =
++            password_manager::CloneStoredCredential(*current);
++        StoredCredential previous =
++            password_manager::CloneStoredCredential(*current);
++        updated.signon_realm = next.signon_realm;
++        updated.url = next.url;
++        updated.scheme = next.scheme;
++        updated.username_element = next.username_element;
++        updated.username_value = next.username_value;
++        updated.password_element = next.password_element;
++        if (updated.password_value.value() != next.password_value.value()) {
++          updated.password_value = next.password_value;
++          updated.date_password_modified = next.date_password_modified;
++        }
++        if (updated.GetPasswordNote() != next.GetPasswordNote()) {
++          updated.SetPasswordNote(next.GetPasswordNote());
++        }
++        if (next.date_last_used > updated.date_last_used) {
++          updated.date_last_used = next.date_last_used;
++        }
++        Key next_key = KeyOf(updated);
++        Values planned = ValuesOf(updated);
++        Values before = ValuesOf(*current);
++        // The store's completion also runs when it dropped the write, so the
++        // reply waits for a read that shows the row as planned.
++        auto done = base::BindOnce(
++            [](base::WeakPtr<TabRippleSyncHandler> self, Key old, Key next_key,
++               Values planned, Values before,
++               std::unique_ptr<UpdateLoginCallback> callback) {
++              if (!self) {
++                callback->sendFailure(
++                    Response::ServerError("Profile store read failed"));
++                return;
++              }
++              self->ReadAll(base::BindOnce(
++                  [](Key old, Key next_key, Values planned, Values before,
++                     std::unique_ptr<UpdateLoginCallback> callback, bool ok,
++                     Logins logins) {
++                    if (!ok) {
++                      callback->sendFailure(
++                          Response::ServerError("Profile store read failed"));
++                      return;
++                    }
++                    const StoredCredential* now = Find(logins, next_key);
++                    // After a key change the old key must be gone as well.
++                    const StoredCredential* stale =
++                        old == next_key ? nullptr : Find(logins, old);
++                    if (now && !stale && ValuesOf(*now) == planned) {
++                      callback->sendSuccess();
++                      return;
++                    }
++                    // Not saved: the row is exactly as it was before.
++                    const bool as_before =
++                        old == next_key
++                            ? now && ValuesOf(*now) == before
++                            : !now && stale && ValuesOf(*stale) == before;
++                    callback->sendFailure(WriteNotApplied(as_before));
++                  },
++                  std::move(old), std::move(next_key), std::move(planned),
++                  std::move(before), std::move(callback)));
++            },
++            self, old, std::move(next_key), std::move(planned),
++            std::move(before), std::move(callback));
++        if (key_changed) {
++          store->UpdateLoginWithPrimaryKey(std::move(updated), previous,
++                                           std::move(done));
++        } else {
++          store->UpdateLogin(std::move(updated), std::move(done));
++        }
++      },
++      weak_factory_.GetWeakPtr(), GetStore(), std::move(*next), old,
++      std::move(expected_password_sha256), std::move(expected_note_sha256),
++      std::move(callback)));
++}
++
++void TabRippleSyncHandler::RemoveLogin(
++    std::unique_ptr<protocol::TabRippleSync::LoginKey> key,
++    std::optional<std::string> expected_password_sha256,
++    std::optional<std::string> expected_note_sha256,
++    std::unique_ptr<RemoveLoginCallback> callback) {
++  const Key wanted = KeyOf(*key);
++  ReadAll(base::BindOnce(
++      [](base::WeakPtr<TabRippleSyncHandler> self,
++         scoped_refptr<password_manager::PasswordStoreInterface> store,
++         Key wanted, std::optional<std::string> expected_password_sha256,
++         std::optional<std::string> expected_note_sha256,
++         std::unique_ptr<RemoveLoginCallback> callback, bool ok,
++         Logins logins) {
++        if (!ok || !self) {
++          callback->sendFailure(
++              Response::ServerError("Profile store read failed"));
++          return;
++        }
++        const StoredCredential* current = Find(logins, wanted);
++        if (!current) {
++          callback->sendSuccess(false);
++          return;
++        }
++        if (!MatchesExpected(*current, expected_password_sha256,
++                             expected_note_sha256)) {
++          callback->sendFailure(Response::ServerError("Login changed"));
++          return;
++        }
++        Values before = ValuesOf(*current);
++        store->RemoveLogin(FROM_HERE,
++                           password_manager::CloneStoredCredential(*current));
++        // RemoveLogin has no completion. A following read runs after it on
++        // the store's sequence; the reply says removed only if that read no
++        // longer shows the login.
++        self->ReadAll(base::BindOnce(
++            [](Key wanted, Values before,
++               std::unique_ptr<RemoveLoginCallback> callback, bool ok,
++               Logins logins) {
++              if (!ok) {
++                callback->sendFailure(
++                    Response::ServerError("Profile store read failed"));
++                return;
++              }
++              const StoredCredential* row = Find(logins, wanted);
++              if (!row) {
++                callback->sendSuccess(true);
++              } else {
++                callback->sendFailure(
++                    WriteNotApplied(ValuesOf(*row) == before));
++              }
++            },
++            wanted, std::move(before), std::move(callback)));
++      },
++      weak_factory_.GetWeakPtr(), GetStore(), wanted,
++      std::move(expected_password_sha256), std::move(expected_note_sha256),
++      std::move(callback)));
++}
++
++void TabRippleSyncHandler::OnLoginsChanged(
++    password_manager::PasswordStoreInterface* store,
++    const password_manager::PasswordStoreChangeList& changes) {
++  if (store != observed_store_.get() || changes.empty()) {
++    return;
++  }
++  auto out =
++      std::make_unique<protocol::Array<protocol::TabRippleSync::LoginChange>>();
++  for (const auto& change : changes) {
++    const char* type = change.type() == password_manager::PasswordStoreChange::ADD
++                           ? "add"
++                       : change.type() ==
++                               password_manager::PasswordStoreChange::UPDATE
++                           ? "update"
++                           : "remove";
++    out->push_back(protocol::TabRippleSync::LoginChange::Create()
++                       .SetType(type)
++                       .SetKey(ToProtocolKey(change.credential()))
++                       .SetPasswordChanged(change.password_changed())
++                       .Build());
++  }
++  frontend_->LoginsChanged(std::move(out));
++}
++
++void TabRippleSyncHandler::OnLoginsRetained(
++    password_manager::PasswordStoreInterface*,
++    const std::vector<StoredCredential>&) {
++  // Only Android's store calls this; desktop reports removes in OnLoginsChanged.
++}
++
++void TabRippleSyncHandler::AddSyncedVisits(
++    const std::string& url,
++    const std::string& title,
++    const std::string& originator,
++    std::unique_ptr<protocol::Array<double>> visit_times,
++    std::unique_ptr<AddSyncedVisitsCallback> callback) {
++  GURL parsed(url);
++  history::HistoryService* history = GetHistory();
++  if (!history) {
++    callback->sendFailure(Response::ServerError("History unavailable"));
++    return;
++  }
++  if (!parsed.is_valid() || !parsed.SchemeIsHTTPOrHTTPS() ||
++      originator.empty() || !visit_times || visit_times->empty() ||
++      visit_times->size() > 1000) {
++    callback->sendFailure(Response::InvalidParams("Invalid visit"));
++    return;
++  }
++  std::vector<SyncedPage> pages(1);
++  pages[0].url = std::move(parsed);
++  pages[0].title = base::UTF8ToUTF16(title);
++  pages[0].originator = originator;
++  pages[0].times.reserve(visit_times->size());
++  for (double ms : *visit_times) {
++    pages[0].times.push_back(FromMillis(ms));
++  }
++  history->ScheduleDBTask(
++      FROM_HERE,
++      std::make_unique<AddSyncedPagesTask>(
++          std::move(pages),
++          base::BindOnce(
++              [](std::unique_ptr<AddSyncedVisitsCallback> callback,
++                 std::vector<int> added) {
++                callback->sendSuccess(added.empty() ? 0 : added[0]);
++              },
++              std::move(callback))),
++      &history_tracker_);
++}
++
++void TabRippleSyncHandler::AddSyncedPages(
++    std::unique_ptr<protocol::Array<protocol::TabRippleSync::SyncedPage>> pages,
++    std::unique_ptr<AddSyncedPagesCallback> callback) {
++  history::HistoryService* history = GetHistory();
++  if (!history) {
++    callback->sendFailure(Response::ServerError("History unavailable"));
++    return;
++  }
++  if (!pages || pages->size() > 200) {
++    callback->sendFailure(Response::InvalidParams("Invalid pages"));
++    return;
++  }
++  // The pages that can be added, and for each of the pages asked where its
++  // answer goes (-1 stays for a page that was refused).
++  std::vector<SyncedPage> valid;
++  std::vector<size_t> position;
++  auto added = std::make_unique<protocol::Array<int>>();
++  size_t total_times = 0;
++  for (const auto& page : *pages) {
++    added->push_back(-1);
++    GURL url(page->GetUrl());
++    protocol::Array<double>* visit_times = page->GetVisitTimes();
++    if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS() ||
++        page->GetOriginator().empty() || !visit_times ||
++        visit_times->empty() || visit_times->size() > 1000) {
++      continue;
++    }
++    total_times += visit_times->size();
++    if (total_times > 2000) {
++      callback->sendFailure(Response::InvalidParams("Too many visits"));
++      return;
++    }
++    SyncedPage synced;
++    synced.url = std::move(url);
++    synced.title = base::UTF8ToUTF16(page->GetTitle());
++    synced.originator = page->GetOriginator();
++    for (double ms : *visit_times) {
++      synced.times.push_back(FromMillis(ms));
++    }
++    position.push_back(added->size() - 1);
++    valid.push_back(std::move(synced));
++  }
++  if (valid.empty()) {
++    callback->sendSuccess(std::move(added));
++    return;
++  }
++  history->ScheduleDBTask(
++      FROM_HERE,
++      std::make_unique<AddSyncedPagesTask>(
++          std::move(valid),
++          base::BindOnce(
++              [](std::unique_ptr<AddSyncedPagesCallback> callback,
++                 std::unique_ptr<protocol::Array<int>> answer,
++                 std::vector<size_t> position, std::vector<int> added) {
++                for (size_t i = 0; i < position.size() && i < added.size();
++                     ++i) {
++                  (*answer)[position[i]] = added[i];
++                }
++                callback->sendSuccess(std::move(answer));
++              },
++              std::move(callback), std::move(added), std::move(position))),
++      &history_tracker_);
++}
++
++Response TabRippleSyncHandler::MarkAgentTab(const std::string& target_id,
++                                            int ttl_ms) {
++  scoped_refptr<content::DevToolsAgentHost> host =
++      content::DevToolsAgentHost::GetForId(target_id);
++  content::WebContents* web_contents = host ? host->GetWebContents() : nullptr;
++  if (!web_contents) {
++    return Response::ServerError("Unknown tab");
++  }
++  content::MarkTabRippleAgentTab(
++      web_contents, base::Milliseconds(std::clamp(ttl_ms, 0, 10 * 60 * 1000)));
++  return Response::Success();
++}
++
++void TabRippleSyncHandler::GetVisits(
++    std::optional<double> begin_ms,
++    std::optional<double> end_ms,
++    bool local_only,
++    std::optional<double> after_us,
++    std::optional<bool> every_visit,
++    std::unique_ptr<GetVisitsCallback> callback) {
++  history::HistoryService* history = GetHistory();
++  if (!history) {
++    callback->sendFailure(Response::ServerError("History unavailable"));
++    return;
++  }
++  base::Time begin = begin_ms ? FromMillis(*begin_ms) : base::Time();
++  // A null end is open: the database query reads it as no end.
++  base::Time end = end_ms ? FromMillis(*end_ms) : base::Time();
++  if (after_us && *after_us > 0) {
++    begin = std::max(begin, base::Time::UnixEpoch() +
++                                base::Microseconds(
++                                    static_cast<int64_t>(*after_us)));
++  }
++  history->ScheduleDBTask(
++      FROM_HERE,
++      std::make_unique<GetVisitsTask>(
++          begin, end, local_only, every_visit.value_or(false),
++          base::BindOnce(
++              [](std::unique_ptr<GetVisitsCallback> callback,
++                 std::vector<VisitedPage> pages, int examined,
++                 std::optional<base::Time> next) {
++                auto out = std::make_unique<protocol::Array<
++                    protocol::TabRippleSync::VisitedPage>>();
++                for (const VisitedPage& page : pages) {
++                  auto times = std::make_unique<protocol::Array<double>>();
++                  for (double time : page.times) {
++                    times->push_back(time);
++                  }
++                  out->push_back(protocol::TabRippleSync::VisitedPage::Create()
++                                     .SetUrl(page.url.spec())
++                                     .SetTitle(base::UTF16ToUTF8(page.title))
++                                     .SetTimes(std::move(times))
++                                     .Build());
++                }
++                std::optional<double> next_us;
++                if (next) {
++                  next_us = static_cast<double>(
++                      (*next - base::Time::UnixEpoch()).InMicroseconds());
++                }
++                callback->sendSuccess(std::move(out), examined, next_us);
++              },
++              std::move(callback))),
++      &history_tracker_);
++}
++
++void TabRippleSyncHandler::DeleteVisits(
++    std::optional<double> begin_ms,
++    std::optional<double> end_ms,
++    std::unique_ptr<protocol::Array<std::string>> page_keys,
++    std::optional<bool> synced_only,
++    std::unique_ptr<DeleteVisitsCallback> callback) {
++  history::HistoryService* history = GetHistory();
++  if (!history) {
++    callback->sendFailure(Response::ServerError("History unavailable"));
++    return;
++  }
++  const base::Time begin = begin_ms ? FromMillis(*begin_ms) : base::Time();
++  const base::Time end = end_ms ? FromMillis(*end_ms) : base::Time::Max();
++  if ((end_ms && !(*end_ms > 0)) || begin >= end) {
++    callback->sendFailure(Response::InvalidParams("Empty range"));
++    return;
++  }
++  // No value means every page. An empty list from the caller is refused, and
++  // so is an address that is not a web address: a list must never turn into
++  // every page.
++  std::optional<std::set<GURL>> keys;
++  if (page_keys) {
++    if (page_keys->empty() || page_keys->size() > 10000) {
++      callback->sendFailure(Response::InvalidParams("Invalid pageKeys"));
++      return;
++    }
++    std::set<GURL> set;
++    GURL::Replacements without_ref;
++    without_ref.ClearRef();
++    for (const std::string& text : *page_keys) {
++      GURL key(text);
++      if (!key.is_valid() || !key.SchemeIsHTTPOrHTTPS()) {
++        callback->sendFailure(Response::InvalidParams("Invalid pageKeys"));
++        return;
++      }
++      set.insert(key.ReplaceComponents(without_ref));
++    }
++    keys = std::move(set);
++  }
++  history->ScheduleDBTask(
++      FROM_HERE,
++      std::make_unique<DeleteVisitsTask>(
++          begin, end, std::move(keys), synced_only.value_or(false),
++          base::BindOnce(
++              [](std::unique_ptr<DeleteVisitsCallback> callback, int deleted) {
++                callback->sendSuccess(deleted);
++              },
++              std::move(callback))),
++      &history_tracker_);
++}
++
++void TabRippleSyncHandler::OnHistoryDeleteRequested(
++    history::HistoryService*,
++    base::Time begin,
++    base::Time end) {
++  if (!events_enabled_) {
++    return;
++  }
++  const base::Time normal_end = NormalEnd(end);
++  const bool all = begin.is_null() && normal_end.is_max();
++  // The deletion this request starts is not reported again (see
++  // OnHistoryDeletions); a request that finds nothing never has one, so old
++  // entries are dropped.
++  const base::TimeTicks now = base::TimeTicks::Now();
++  std::erase_if(requested_clears_, [&](const RequestedClear& request) {
++    return now - request.made > base::Minutes(10);
++  });
++  if (requested_clears_.size() >= 32) {
++    requested_clears_.erase(requested_clears_.begin());
++  }
++  requested_clears_.push_back({begin, normal_end, now});
++  frontend_->HistoryDeleted(
++      all, /*expired=*/false, all ? 0.0 : Millis(begin),
++      all ? 0.0 : Millis(normal_end), /*restricted=*/false,
++      std::make_unique<protocol::Array<std::string>>(),
++      std::make_unique<protocol::Array<std::string>>(),
++      Millis(base::Time::Now()), /*echo=*/false, /*rangeless=*/false,
++      /*requested=*/true);
++}
++
++void TabRippleSyncHandler::OnHistoryDeletions(
++    history::HistoryService*,
++    const history::DeletionInfo& info) {
++  const bool all = info.IsAllHistory();
++  const bool valid = info.time_range().IsValid();
++  // A deletion by address (deleteUrl) has no time range.
++  const bool rangeless = !all && !valid;
++  // Whether the app asked for this very deletion: it removes an exact list of
++  // visits and says so in its reason.
++  const bool echo = info.deletion_reason() ==
++                    history::DeletionInfo::Reason::kTabRippleSync;
++  // The user's clear of a time range was reported when it was requested: the
++  // deletion that follows for the same range says nothing new.
++  if (!echo && (all || valid) && !info.is_from_expiration() &&
++      !info.restrict_urls().has_value()) {
++    for (auto it = requested_clears_.begin(); it != requested_clears_.end();
++         ++it) {
++      if (it->begin == info.time_range().begin() &&
++          it->end == NormalEnd(info.time_range().end())) {
++        requested_clears_.erase(it);
++        return;
++      }
++    }
++  }
++  auto urls = std::make_unique<protocol::Array<std::string>>();
++  if (rangeless) {
++    for (const auto& row : info.deleted_rows()) {
++      if (urls->size() >= 10000) {
++        break;
++      }
++      urls->push_back(row.url().spec());
++    }
++  }
++  auto restrict_urls = std::make_unique<protocol::Array<std::string>>();
++  const bool restricted = info.restrict_urls().has_value();
++  if (restricted) {
++    for (const GURL& url : *info.restrict_urls()) {
++      if (restrict_urls->size() >= 1000) {
++        break;
++      }
++      restrict_urls->push_back(url.spec());
++    }
++  }
++  frontend_->HistoryDeleted(
++      all, info.is_from_expiration(),
++      (all || !valid) ? 0.0 : Millis(info.time_range().begin()),
++      (all || !valid) ? 0.0 : Millis(info.time_range().end()), restricted,
++      std::move(restrict_urls), std::move(urls), Millis(base::Time::Now()),
++      echo, rangeless, /*requested=*/false);
++}
++
++void TabRippleSyncHandler::HistoryServiceBeingDeleted(
++    history::HistoryService*) {
++  history_observation_.Reset();
++}
++
++TemplateURLService* TabRippleSyncHandler::GetSearchService() {
++  Profile* profile = DefaultProfile();
++  return profile ? TemplateURLServiceFactory::GetForProfile(profile) : nullptr;
++}
++
++void TabRippleSyncHandler::WhenSearchLoaded(
++    base::OnceCallback<void(TemplateURLService*)> done) {
++  TemplateURLService* service = GetSearchService();
++  if (!service || service->loaded()) {
++    std::move(done).Run(service);
++    return;
++  }
++  // The keywords load in the background; the service calls back when done.
++  search_load_waits_.push_back(service->RegisterOnLoadedCallback(
++      base::BindOnce(
++          [](base::WeakPtr<TabRippleSyncHandler> self,
++             base::OnceCallback<void(TemplateURLService*)> done) {
++            if (self) {
++              std::move(done).Run(self->GetSearchService());
++            }
++          },
++          weak_factory_.GetWeakPtr(), std::move(done))));
++  service->Load();
++}
++
++void TabRippleSyncHandler::ObserveSearch() {
++  TemplateURLService* service = GetSearchService();
++  if (!service || search_observation_.IsObserving()) {
++    return;
++  }
++  search_observation_.Observe(service);
++  if (service->loaded()) {
++    reported_search_id_ = DefaultSearchId(service);
++  }
++  // Not loaded yet: the first change notification (the load) reports.
++}
++
++void TabRippleSyncHandler::OnTemplateURLServiceChanged() {
++  TemplateURLService* service = GetSearchService();
++  if (!service || !service->loaded()) {
++    return;
++  }
++  const std::optional<int> now = DefaultSearchId(service);
++  if (reported_search_id_.has_value() && *reported_search_id_ == now) {
++    return;
++  }
++  if (!reported_search_id_.has_value() && !now.has_value()) {
++    return;
++  }
++  reported_search_id_ = now;
++  frontend_->DefaultSearchChanged(SearchIsManaged(service), now);
++}
++
++void TabRippleSyncHandler::OnTemplateURLServiceShuttingDown() {
++  search_observation_.Reset();
++}
++
++void TabRippleSyncHandler::GetDefaultSearch(
++    std::unique_ptr<GetDefaultSearchCallback> callback) {
++  WhenSearchLoaded(base::BindOnce(
++      [](std::unique_ptr<GetDefaultSearchCallback> callback,
++         TemplateURLService* service) {
++        if (!service) {
++          callback->sendFailure(
++              Response::ServerError("Search engines unavailable"));
++          return;
++        }
++        const TemplateURL* turl = service->GetDefaultSearchProvider();
++        std::optional<int> id;
++        std::optional<std::string> keyword;
++        std::optional<std::string> name;
++        if (turl) {
++          id = turl->prepopulate_id();
++          keyword = base::UTF16ToUTF8(turl->keyword());
++          name = base::UTF16ToUTF8(turl->short_name());
++        }
++        callback->sendSuccess(SearchIsManaged(service), std::move(id),
++                              std::move(keyword), std::move(name));
++      },
++      std::move(callback)));
++}
++
++void TabRippleSyncHandler::SetDefaultSearch(
++    int prepopulate_id,
++    std::optional<int> expected_prepopulate_id,
++    std::unique_ptr<SetDefaultSearchCallback> callback) {
++  if (prepopulate_id <= 0) {
++    callback->sendFailure(Response::InvalidParams("Invalid engine id"));
++    return;
++  }
++  WhenSearchLoaded(base::BindOnce(
++      [](int prepopulate_id,
++         std::optional<int> expected_prepopulate_id,
++         std::unique_ptr<SetDefaultSearchCallback> callback,
++         TemplateURLService* service) {
++        if (!service) {
++          callback->sendFailure(
++              Response::ServerError("Search engines unavailable"));
++          return;
++        }
++        if (SearchIsManaged(service)) {
++          callback->sendFailure(Response::ServerError("Search is managed"));
++          return;
++        }
++        const std::optional<int> before = DefaultSearchId(service);
++        if (expected_prepopulate_id.has_value() &&
++            before != expected_prepopulate_id) {
++          callback->sendFailure(Response::ServerError("Search changed"));
++          return;
++        }
++        if (before == prepopulate_id) {
++          callback->sendSuccess();  // Already the default.
++          return;
++        }
++        // The profile's own list first (the region's engines the user sees in
++        // settings), then the full list of known prepopulated engines.
++        TemplateURL* wanted = nullptr;
++        for (TemplateURL* turl : service->GetTemplateURLs()) {
++          if (turl->prepopulate_id() == prepopulate_id &&
++              turl->type() == TemplateURL::NORMAL) {
++            wanted = turl;
++            break;
++          }
++        }
++        if (!wanted) {
++          Profile* profile = DefaultProfile();
++          TemplateURLPrepopulateData::Resolver* resolver =
++              profile ? TemplateURLPrepopulateData::ResolverFactory::
++                            GetForProfile(profile)
++                      : nullptr;
++          std::unique_ptr<TemplateURLData> data =
++              resolver ? resolver->GetEngineFromFullList(prepopulate_id)
++                       : nullptr;
++          if (!data) {
++            callback->sendFailure(
++                Response::ServerError("Search engine unknown"));
++            return;
++          }
++          data->is_active = TemplateURLData::ActiveStatus::kTrue;
++          wanted = service->Add(std::make_unique<TemplateURL>(*data));
++          if (!wanted) {
++            callback->sendFailure(Response::ServerError("Write not applied"));
++            return;
++          }
++        }
++        if (!service->CanMakeDefault(wanted)) {
++          callback->sendFailure(Response::ServerError("Search is managed"));
++          return;
++        }
++        if (wanted->is_active() != TemplateURLData::ActiveStatus::kTrue) {
++          service->SetIsActiveTemplateURL(wanted, true);
++        }
++        service->SetUserSelectedDefaultSearchProvider(wanted);
++        // A read after the write: the default must be the engine asked for.
++        if (DefaultSearchId(service) == prepopulate_id) {
++          callback->sendSuccess();
++        } else {
++          callback->sendFailure(Response::ServerError("Write not applied"));
++        }
++      },
++      prepopulate_id, expected_prepopulate_id, std::move(callback)));
++}
++
++autofill::AddressDataManager* TabRippleSyncHandler::GetAddressManager() {
++  Profile* profile = DefaultProfile();
++  if (!profile) {
++    return nullptr;
++  }
++  autofill::PersonalDataManager* manager =
++      autofill::PersonalDataManagerFactory::GetForBrowserContext(profile);
++  return manager ? &manager->address_data_manager() : nullptr;
++}
++
++void TabRippleSyncHandler::ObserveAddresses() {
++  autofill::AddressDataManager* manager = GetAddressManager();
++  if (manager && !address_observation_.IsObserving()) {
++    address_observation_.Observe(manager);
++  }
++}
++
++void TabRippleSyncHandler::WhenAddressesSettled(base::OnceClosure done) {
++  autofill::AddressDataManager* manager = GetAddressManager();
++  if (!manager || (manager->has_initial_load_finished() &&
++                   !manager->IsAwaitingPendingAddressChanges())) {
++    std::move(done).Run();
++    return;
++  }
++  ObserveAddresses();
++  address_waits_.push_back(std::make_unique<AddressWait>(this, std::move(done)));
++}
++
++void TabRippleSyncHandler::AddressWaitFinished(AddressWait* wait,
++                                               bool timed_out) {
++  auto it = std::ranges::find_if(address_waits_, [&](const auto& w) {
++    return w.get() == wait;
++  });
++  if (it == address_waits_.end()) {
++    return;
++  }
++  base::OnceClosure done = (*it)->TakeDone();
++  address_waits_.erase(it);  // Destroys the wait (and its timer).
++  std::move(done).Run();
++}
++
++void TabRippleSyncHandler::OnAddressDataChanged() {
++  if (events_enabled_) {
++    frontend_->AddressesChanged();
++  }
++  autofill::AddressDataManager* manager = GetAddressManager();
++  if (!manager || !manager->has_initial_load_finished() ||
++      manager->IsAwaitingPendingAddressChanges()) {
++    return;
++  }
++  // Settled: release everyone who waited. A released caller may start a new
++  // write (and a new wait), so take the list first.
++  std::list<std::unique_ptr<AddressWait>> waits = std::move(address_waits_);
++  address_waits_.clear();
++  for (auto& wait : waits) {
++    std::move(wait->TakeDone()).Run();
++  }
++}
++
++void TabRippleSyncHandler::GetAddresses(
++    std::unique_ptr<GetAddressesCallback> callback) {
++  WhenAddressesSettled(base::BindOnce(
++      [](base::WeakPtr<TabRippleSyncHandler> self,
++         std::unique_ptr<GetAddressesCallback> callback) {
++        autofill::AddressDataManager* manager =
++            self ? self->GetAddressManager() : nullptr;
++        if (!manager || !manager->has_initial_load_finished()) {
++          callback->sendFailure(
++              Response::ServerError("Addresses unavailable"));
++          return;
++        }
++        auto out = std::make_unique<
++            protocol::Array<protocol::TabRippleSync::Address>>();
++        for (const autofill::AutofillProfile* profile :
++             manager->GetProfilesByRecordType(
++                 autofill::AutofillProfile::RecordType::kLocalOrSyncable)) {
++          out->push_back(ToProtocolAddress(*profile));
++        }
++        const int count = static_cast<int>(out->size());
++        callback->sendSuccess(count, std::move(out));
++      },
++      weak_factory_.GetWeakPtr(), std::move(callback)));
++}
++
++void TabRippleSyncHandler::SaveAddress(
++    const std::string& guid,
++    std::unique_ptr<protocol::Array<protocol::TabRippleSync::AddressField>>
++        fields,
++    std::unique_ptr<protocol::Array<protocol::TabRippleSync::AddressField>>
++        expected_fields,
++    std::unique_ptr<SaveAddressCallback> callback) {
++  std::string error;
++  std::vector<std::pair<autofill::FieldType, std::u16string>> planned;
++  std::vector<std::pair<autofill::FieldType, std::u16string>> expected;
++  if (!base::Uuid::ParseCaseInsensitive(guid).is_valid()) {
++    callback->sendFailure(Response::InvalidParams("Invalid guid"));
++    return;
++  }
++  const std::string id = base::Uuid::ParseCaseInsensitive(guid)
++                             .AsLowercaseString();
++  const bool has_expected = expected_fields != nullptr;
++  if (!ParseAddressFields(fields.get(), &planned, &error) ||
++      !ParseAddressFields(expected_fields.get(), &expected, &error)) {
++    callback->sendFailure(Response::InvalidParams(error));
++    return;
++  }
++  WhenAddressesSettled(base::BindOnce(
++      [](base::WeakPtr<TabRippleSyncHandler> self, std::string id,
++         std::vector<std::pair<autofill::FieldType, std::u16string>> planned,
++         std::vector<std::pair<autofill::FieldType, std::u16string>> expected,
++         bool has_expected, std::unique_ptr<SaveAddressCallback> callback) {
++        autofill::AddressDataManager* manager =
++            self ? self->GetAddressManager() : nullptr;
++        if (!manager || !manager->has_initial_load_finished()) {
++          callback->sendFailure(
++              Response::ServerError("Addresses unavailable"));
++          return;
++        }
++        if (!manager->IsAutofillProfileEnabled()) {
++          callback->sendFailure(Response::ServerError("Autofill is off"));
++          return;
++        }
++        const autofill::AutofillProfile* existing =
++            manager->GetProfileByGUID(id);
++        if (existing && existing->record_type() !=
++                            autofill::AutofillProfile::RecordType::
++                                kLocalOrSyncable) {
++          callback->sendFailure(Response::ServerError("Address not local"));
++          return;
++        }
++        if (has_expected && !existing) {
++          callback->sendFailure(Response::ServerError("Address changed"));
++          return;
++        }
++        if (existing && !MatchesExpected(*existing, expected)) {
++          callback->sendFailure(Response::ServerError("Address changed"));
++          return;
++        }
++        // Chrome's own settings page saves the same way: raw values marked as
++        // user verified, then the structured parts are completed.
++        std::optional<std::string> country;
++        for (const auto& [type, value] : planned) {
++          if (type == autofill::ADDRESS_HOME_COUNTRY && !value.empty()) {
++            country = base::UTF16ToUTF8(value);
++          }
++        }
++        autofill::AutofillProfile profile =
++            existing
++                ? *existing
++                : autofill::AutofillProfile(
++                      id,
++                      autofill::AutofillProfile::RecordType::kLocalOrSyncable,
++                      country ? autofill::AddressCountryCode(
++                                    base::ToUpperASCII(*country))
++                              : autofill::i18n_model_definition::
++                                    kLegacyHierarchyCountryCode);
++        std::vector<std::pair<autofill::FieldType, std::u16string>> before;
++        for (const auto& [type, value] : planned) {
++          before.emplace_back(type, AddressValue(profile, type));
++        }
++        // Country first (kAddressFields order), the rest as listed.
++        for (autofill::FieldType first : kAddressFields) {
++          for (const auto& [type, value] : planned) {
++            if (type == first) {
++              profile.SetRawInfoWithVerificationStatus(
++                  type, value, autofill::VerificationStatus::kUserVerified);
++            }
++          }
++        }
++        profile.FinalizeAfterImport();
++        if (existing) {
++          manager->UpdateProfile(profile);
++        } else {
++          manager->AddProfile(profile);
++        }
++        self->WhenAddressesSettled(base::BindOnce(
++            [](base::WeakPtr<TabRippleSyncHandler> self, std::string id,
++               std::vector<std::pair<autofill::FieldType, std::u16string>>
++                   planned,
++               std::vector<std::pair<autofill::FieldType, std::u16string>>
++                   before,
++               bool existed, std::unique_ptr<SaveAddressCallback> callback) {
++              autofill::AddressDataManager* manager =
++                  self ? self->GetAddressManager() : nullptr;
++              const autofill::AutofillProfile* now =
++                  manager ? manager->GetProfileByGUID(id) : nullptr;
++              if (!now) {
++                callback->sendFailure(
++                    Response::ServerError("Write not applied"));
++                return;
++              }
++              // Success needs at least one planned field to differ from what
++              // it was before when the plan changed it; a plan that changed
++              // nothing is a no-op the app does not send.
++              bool should_change = !existed;
++              bool changed = false;
++              for (size_t i = 0; i < planned.size(); ++i) {
++                if (planned[i].second != before[i].second) {
++                  should_change = true;
++                  if (AddressValue(*now, planned[i].first) !=
++                      before[i].second) {
++                    changed = true;
++                  }
++                }
++              }
++              if (should_change && existed && !changed) {
++                callback->sendFailure(
++                    Response::ServerError("Write not applied"));
++                return;
++              }
++              callback->sendSuccess(ToProtocolAddress(*now));
++            },
++            self, std::move(id), std::move(planned), std::move(before),
++            existing != nullptr, std::move(callback)));
++      },
++      weak_factory_.GetWeakPtr(), id, std::move(planned), std::move(expected),
++      has_expected, std::move(callback)));
++}
++
++void TabRippleSyncHandler::RemoveAddress(
++    const std::string& guid,
++    std::unique_ptr<protocol::Array<protocol::TabRippleSync::AddressField>>
++        expected_fields,
++    std::unique_ptr<RemoveAddressCallback> callback) {
++  std::string error;
++  std::vector<std::pair<autofill::FieldType, std::u16string>> expected;
++  if (!base::Uuid::ParseCaseInsensitive(guid).is_valid()) {
++    callback->sendFailure(Response::InvalidParams("Invalid guid"));
++    return;
++  }
++  if (!ParseAddressFields(expected_fields.get(), &expected, &error)) {
++    callback->sendFailure(Response::InvalidParams(error));
++    return;
++  }
++  const std::string id =
++      base::Uuid::ParseCaseInsensitive(guid).AsLowercaseString();
++  WhenAddressesSettled(base::BindOnce(
++      [](base::WeakPtr<TabRippleSyncHandler> self, std::string id,
++         std::vector<std::pair<autofill::FieldType, std::u16string>> expected,
++         std::unique_ptr<RemoveAddressCallback> callback) {
++        autofill::AddressDataManager* manager =
++            self ? self->GetAddressManager() : nullptr;
++        if (!manager || !manager->has_initial_load_finished()) {
++          callback->sendFailure(
++              Response::ServerError("Addresses unavailable"));
++          return;
++        }
++        const autofill::AutofillProfile* existing =
++            manager->GetProfileByGUID(id);
++        if (!existing || existing->record_type() !=
++                             autofill::AutofillProfile::RecordType::
++                                 kLocalOrSyncable) {
++          callback->sendSuccess(false);
++          return;
++        }
++        if (!MatchesExpected(*existing, expected)) {
++          callback->sendFailure(Response::ServerError("Address changed"));
++          return;
++        }
++        manager->RemoveProfile(id);
++        self->WhenAddressesSettled(base::BindOnce(
++            [](base::WeakPtr<TabRippleSyncHandler> self, std::string id,
++               std::unique_ptr<RemoveAddressCallback> callback) {
++              autofill::AddressDataManager* manager =
++                  self ? self->GetAddressManager() : nullptr;
++              if (manager && manager->GetProfileByGUID(id)) {
++                callback->sendFailure(
++                    Response::ServerError("Write not applied"));
++              } else {
++                callback->sendSuccess(true);
++              }
++            },
++            self, std::move(id), std::move(callback)));
++      },
++      weak_factory_.GetWeakPtr(), id, std::move(expected),
++      std::move(callback)));
++}
+diff --git a/chrome/browser/devtools/protocol/tab_ripple_sync_handler.h b/chrome/browser/devtools/protocol/tab_ripple_sync_handler.h
+new file mode 100644
+index 0000000000..b97d1e0878
+--- /dev/null
++++ b/chrome/browser/devtools/protocol/tab_ripple_sync_handler.h
+@@ -0,0 +1,179 @@
++// TabRipple: CDP domain TabRippleSync (see tab_ripple_sync.pdl).
++
++#ifndef CHROME_BROWSER_DEVTOOLS_PROTOCOL_TAB_RIPPLE_SYNC_HANDLER_H_
++#define CHROME_BROWSER_DEVTOOLS_PROTOCOL_TAB_RIPPLE_SYNC_HANDLER_H_
++
++#include <list>
++#include <map>
++#include <memory>
++#include <optional>
++#include <set>
++#include <string>
++#include <vector>
++
++#include "base/callback_list.h"
++#include "base/functional/callback.h"
++#include "base/memory/scoped_refptr.h"
++#include "base/memory/weak_ptr.h"
++#include "base/scoped_observation.h"
++#include "base/task/cancelable_task_tracker.h"
++#include "base/time/time.h"
++#include "base/timer/timer.h"
++#include "chrome/browser/devtools/protocol/tab_ripple_sync.h"
++#include "components/autofill/core/browser/data_manager/addresses/address_data_manager.h"
++#include "components/history/core/browser/history_service.h"
++#include "components/history/core/browser/history_service_observer.h"
++#include "components/password_manager/core/browser/password_store/password_store_interface.h"
++#include "components/search_engines/template_url_service.h"
++#include "components/search_engines/template_url_service_observer.h"
++#include "url/gurl.h"
++
++// Created only for the app's own direct pipe connection to the browser target
++// (see content/public/browser/tab_ripple_sync_pipe.h). Passwords are never
++// logged and travel only over that pipe.
++class TabRippleSyncHandler
++    : public protocol::TabRippleSync::Backend,
++      public password_manager::PasswordStoreInterface::Observer,
++      public history::HistoryServiceObserver,
++      public TemplateURLServiceObserver,
++      public autofill::AddressDataManager::Observer {
++ public:
++  explicit TabRippleSyncHandler(protocol::UberDispatcher* dispatcher);
++  TabRippleSyncHandler(const TabRippleSyncHandler&) = delete;
++  TabRippleSyncHandler& operator=(const TabRippleSyncHandler&) = delete;
++  ~TabRippleSyncHandler() override;
++
++  // protocol::TabRippleSync::Backend:
++  protocol::Response Enable(int* out_revision) override;
++  protocol::Response Disable() override;
++  void GetLogins(std::unique_ptr<GetLoginsCallback> callback) override;
++  void AddLogin(std::unique_ptr<protocol::TabRippleSync::Login> login,
++                std::unique_ptr<AddLoginCallback> callback) override;
++  void UpdateLogin(std::unique_ptr<protocol::TabRippleSync::Login> login,
++                   std::unique_ptr<protocol::TabRippleSync::LoginKey> old_key,
++                   std::optional<std::string> expected_password_sha256,
++                   std::optional<std::string> expected_note_sha256,
++                   std::unique_ptr<UpdateLoginCallback> callback) override;
++  void RemoveLogin(std::unique_ptr<protocol::TabRippleSync::LoginKey> key,
++                   std::optional<std::string> expected_password_sha256,
++                   std::optional<std::string> expected_note_sha256,
++                   std::unique_ptr<RemoveLoginCallback> callback) override;
++  void AddSyncedVisits(const std::string& url,
++                       const std::string& title,
++                       const std::string& originator,
++                       std::unique_ptr<protocol::Array<double>> visit_times,
++                       std::unique_ptr<AddSyncedVisitsCallback> callback) override;
++  void AddSyncedPages(
++      std::unique_ptr<protocol::Array<protocol::TabRippleSync::SyncedPage>>
++          pages,
++      std::unique_ptr<AddSyncedPagesCallback> callback) override;
++  protocol::Response MarkAgentTab(const std::string& target_id,
++                                  int ttl_ms) override;
++  void GetVisits(std::optional<double> begin_ms,
++                 std::optional<double> end_ms,
++                 bool local_only,
++                 std::optional<double> after_us,
++                 std::optional<bool> every_visit,
++                 std::unique_ptr<GetVisitsCallback> callback) override;
++  void DeleteVisits(std::optional<double> begin_ms,
++                    std::optional<double> end_ms,
++                    std::unique_ptr<protocol::Array<std::string>> page_keys,
++                    std::optional<bool> synced_only,
++                    std::unique_ptr<DeleteVisitsCallback> callback) override;
++  void GetDefaultSearch(
++      std::unique_ptr<GetDefaultSearchCallback> callback) override;
++  void SetDefaultSearch(
++      int prepopulate_id,
++      std::optional<int> expected_prepopulate_id,
++      std::unique_ptr<SetDefaultSearchCallback> callback) override;
++
++  void GetAddresses(std::unique_ptr<GetAddressesCallback> callback) override;
++  void SaveAddress(
++      const std::string& guid,
++      std::unique_ptr<protocol::Array<protocol::TabRippleSync::AddressField>>
++          fields,
++      std::unique_ptr<protocol::Array<protocol::TabRippleSync::AddressField>>
++          expected_fields,
++      std::unique_ptr<SaveAddressCallback> callback) override;
++  void RemoveAddress(
++      const std::string& guid,
++      std::unique_ptr<protocol::Array<protocol::TabRippleSync::AddressField>>
++          expected_fields,
++      std::unique_ptr<RemoveAddressCallback> callback) override;
++
++  // autofill::AddressDataManager::Observer:
++  void OnAddressDataChanged() override;
++
++  // TemplateURLServiceObserver:
++  void OnTemplateURLServiceChanged() override;
++  void OnTemplateURLServiceShuttingDown() override;
++
++  // history::HistoryServiceObserver:
++  void OnHistoryDeletions(history::HistoryService* service,
++                          const history::DeletionInfo& info) override;
++  void OnHistoryDeleteRequested(history::HistoryService* service,
++                                base::Time begin,
++                                base::Time end) override;
++  void HistoryServiceBeingDeleted(history::HistoryService* service) override;
++
++  // password_manager::PasswordStoreInterface::Observer:
++  void OnLoginsChanged(
++      password_manager::PasswordStoreInterface* store,
++      const password_manager::PasswordStoreChangeList& changes) override;
++  void OnLoginsRetained(password_manager::PasswordStoreInterface* store,
++                        const std::vector<password_manager::StoredCredential>&
++                            retained_credentials) override;
++
++ private:
++  class Reader;
++  using Logins = std::vector<password_manager::StoredCredential>;
++  using ReadDone = base::OnceCallback<void(bool ok, Logins logins)>;
++
++  scoped_refptr<password_manager::PasswordStoreInterface> GetStore();
++  void ReadAll(ReadDone done);
++  void ReaderFinished(Reader* reader);
++
++  class AddressWait;
++  autofill::AddressDataManager* GetAddressManager();
++  // Runs `done` once autofill's address data is loaded and no write is in
++  // flight, or after a time limit (the caller reads the data and checks it).
++  void WhenAddressesSettled(base::OnceClosure done);
++  void ObserveAddresses();
++  void AddressWaitFinished(AddressWait* wait, bool timed_out);
++
++  TemplateURLService* GetSearchService();
++  // Runs `done` with the service once its keywords are loaded (null when there
++  // is no service). Owned by the handler: a closed session cancels it.
++  void WhenSearchLoaded(base::OnceCallback<void(TemplateURLService*)> done);
++  void ObserveSearch();
++
++  std::unique_ptr<protocol::TabRippleSync::Frontend> frontend_;
++  base::ScopedObservation<TemplateURLService, TemplateURLServiceObserver>
++      search_observation_{this};
++  // The default search the last event (or enable) reported, so a change
++  // notification that did not move the default is not repeated.
++  std::optional<int> reported_search_id_;
++  std::vector<base::CallbackListSubscription> search_load_waits_;
++  base::ScopedObservation<autofill::AddressDataManager,
++                          autofill::AddressDataManager::Observer>
++      address_observation_{this};
++  std::list<std::unique_ptr<AddressWait>> address_waits_;
++  bool events_enabled_ = false;
++  scoped_refptr<password_manager::PasswordStoreInterface> observed_store_;
++  std::map<Reader*, std::unique_ptr<Reader>> readers_;
++  base::ScopedObservation<history::HistoryService,
++                          history::HistoryServiceObserver>
++      history_observation_{this};
++  base::CancelableTaskTracker history_tracker_;
++  // Time ranges the user asked to clear that were reported when requested: the
++  // deletion that follows for the same range is not reported again.
++  struct RequestedClear {
++    base::Time begin;
++    base::Time end;
++    base::TimeTicks made;
++  };
++  std::vector<RequestedClear> requested_clears_;
++  base::WeakPtrFactory<TabRippleSyncHandler> weak_factory_{this};
++};
++
++#endif  // CHROME_BROWSER_DEVTOOLS_PROTOCOL_TAB_RIPPLE_SYNC_HANDLER_H_
+diff --git a/chrome/browser/devtools/tab_ripple_sync.pdl b/chrome/browser/devtools/tab_ripple_sync.pdl
+new file mode 100644
+index 0000000000..9bd1f595e3
+--- /dev/null
++++ b/chrome/browser/devtools/tab_ripple_sync.pdl
+@@ -0,0 +1,326 @@
++version
++  major 1
++  minor 0
++
++# TabRipple device sync. Only the app's own --remote-debugging-pipe browser
++# connection can use this domain. It exposes the default profile's profile
++# password store (never an account store).
++domain TabRippleSync
++  # Chrome's unique login key (signon_realm, url, username_element,
++  # username_value, password_element).
++  type LoginKey extends object
++    properties
++      string signonRealm
++      string url
++      string usernameElement
++      string usernameValue
++      string passwordElement
++
++  type Login extends object
++    properties
++      string signonRealm
++      string url
++      # PasswordForm::Scheme: 0 html, 1 basic, 2 digest, 3 other, 4 username only.
++      integer scheme
++      string usernameElement
++      string usernameValue
++      string passwordElement
++      string passwordValue
++      # Milliseconds since the Unix epoch.
++      number dateCreated
++      optional number dateLastUsed
++      optional number datePasswordModified
++      optional string action
++      optional string note
++      optional boolean blockedByUser
++
++  type LoginChange extends object
++    properties
++      # "add", "update" or "remove". Desktop's store reports removes here
++      # (only Android's store sends a retained list instead).
++      string type
++      LoginKey key
++      boolean passwordChanged
++
++  # Starts loginsChanged and historyDeleted events (keys only, no values).
++  command enable
++    returns
++      # The revision of this domain. 1 had no row preconditions; 2 adds
++      # expectedPasswordSha256 and expectedNoteSha256 to updateLogin and
++      # removeLogin; 3 makes addLogin, updateLogin and removeLogin answer
++      # success only after a read of the store shows the row as the write
++      # planned it; 4 adds getDefaultSearch, setDefaultSearch and
++      # defaultSearchChanged; 5 adds getAddresses, saveAddress, removeAddress and
++      # addressesChanged; 6 adds getVisits and deleteVisits, the at, echo and
++      # rangeless fields of historyDeleted, and makes addSyncedVisits skip a
++      # visit it already has; 7 makes deleteVisits remove exactly the visits it
++      # lists (no redirect chains) and report how many, adds addSyncedPages,
++      # markAgentTab and the requested field of historyDeleted, and makes
++      # addSyncedVisits skip a visit it has under another fragment of the page;
++      # 8 adds everyVisit to getVisits, makes deleteVisits durable before it
++      # answers and keeps getVisits and deleteVisits from skipping a visit that
++      # shares its time with the last one of a chunk.
++      # The app refuses a bridge older than a type needs.
++      integer revision
++
++  command disable
++
++  # Every login of the default profile's profile store, blocked sites included.
++  command getLogins
++    returns
++      integer count
++      array of Login logins
++
++  # Fails if a login with the same key exists. Succeeds only when a read after
++  # the write shows the login with the given password and note; fails with
++  # "Write not applied" if the store dropped it, or "Login changed" if another
++  # writer's value is there instead (nothing is written again).
++  command addLogin
++    parameters
++      Login login
++
++  # Replaces the login named by oldKey (a key change is allowed). Fails if it
++  # does not exist or the new key belongs to another login. When an expected
++  # digest is given and the stored login no longer has that password or note
++  # (the user changed it after the caller read it), fails with "Login changed"
++  # and changes nothing. Digests are lowercase hex SHA-256 of the UTF-8 text.
++  # Succeeds only when a read after the write shows the row as written (under
++  # the new key, with the old key gone); fails with "Write not applied" if the
++  # row is still as it was, or "Login changed" if another writer got in between
++  # (nothing is written again).
++  command updateLogin
++    parameters
++      Login login
++      LoginKey oldKey
++      optional string expectedPasswordSha256
++      optional string expectedNoteSha256
++
++  # Fails with "Login changed" under the same precondition as updateLogin.
++  # Answers removed only when a read after the removal no longer shows the
++  # login; otherwise fails with "Write not applied" or "Login changed".
++  command removeLogin
++    parameters
++      LoginKey key
++      optional string expectedPasswordSha256
++      optional string expectedNoteSha256
++    returns
++      # False if there was nothing to remove.
++      boolean removed
++
++  event loginsChanged
++    parameters
++      array of LoginChange changes
++
++  # Adds visits another device made, to the default profile's history. They
++  # carry the originator, so they are not local visits (chrome.history reports
++  # isLocal false) and are not uploaded again. Times are Unix milliseconds. A
++  # visit the history already has (same originator, same time, same URL) is
++  # skipped, so repeating a call adds nothing; added counts the new ones. A
++  # visit the history already has under another address of the same page (the
++  # address with a different fragment) counts as the same visit.
++  command addSyncedVisits
++    parameters
++      string url
++      string title
++      # The other device's id (the visit's originator).
++      string originator
++      array of number visitTimes
++    returns
++      integer added
++
++  # One page of another device with the times of its visits.
++  type SyncedPage extends object
++    properties
++      string url
++      string title
++      string originator
++      array of number visitTimes
++
++  # addSyncedVisits for up to 200 pages in one call (at most 2000 times in all).
++  # added has one number per page, in order: how many visits were new, or -1
++  # for a page that was refused (not a web address, no originator, no times).
++  command addSyncedPages
++    parameters
++      array of SyncedPage pages
++    returns
++      array of integer added
++
++  # The app's agent drives this tab (a target id) for ttlMs from now: visits
++  # the tab makes in that time are recorded as the agent's (SOURCE_ACTOR), which
++  # keeps them out of the history the app uploads, in any window. Calling again
++  # renews the mark; a ttlMs that is not positive ends it. Fails for an unknown
++  # target.
++  command markAgentTab
++    parameters
++      string targetId
++      integer ttlMs
++
++  # History was deleted. A time range deletion carries begin and end (Unix
++  # milliseconds); all-history carries allHistory. A range limited to some
++  # URLs lists them in restrictUrls. A deletion that names URLs and no time
++  # range (deleteUrl, "remove all from this site") has rangeless set and lists
++  # the URLs whose rows are gone in urls (at most 10000); urls is empty
++  # otherwise. at is the time the browser saw the deletion (Unix milliseconds):
++  # a range that reaches the future ends there. echo is true for a deletion
++  # the app asked for itself (deleteVisits), so it is not uploaded again.
++  # requested is true when this is the user's request to clear a time range
++  # (clear browsing data), reported when it is made: the range is as requested
++  # (allHistory, or begin and end), whether or not any visit was found in it.
++  # The deletion that follows for the same range is not reported again.
++  event historyDeleted
++    parameters
++      boolean allHistory
++      boolean expired
++      number begin
++      number end
++      boolean restricted
++      array of string restrictUrls
++      array of string urls
++      number at
++      boolean echo
++      boolean rangeless
++      boolean requested
++
++  # One page with the times of its visits (Unix milliseconds, fractions are
++  # microseconds).
++  type VisitedPage extends object
++    properties
++      string url
++      string title
++      array of number times
++
++  # Reads one page of the default profile's visits, oldest first, from
++  # beginMs (inclusive) to endMs (exclusive); an absent bound is open. Only
++  # visits a person would see in the history page count: main frame, end of a
++  # redirect chain, http and https, not hidden. With localOnly, visits that came
++  # from another device (addSyncedVisits) and visits made in the app's agent
++  # windows (SOURCE_ACTOR) are left out: these are the visits the app uploads.
++  # Without it every visit counts (the app uses it to find the addresses of a
++  # page). With everyVisit every stored visit of an http(s) page counts, the
++  # redirect parents, subframe visits and visits of hidden rows too: the way to
++  # ask whether any visit of a page is left. A call examines at most 5000 stored
++  # visits and never ends among visits of one time: nextUs, when present, is the
++  # Unix microsecond to pass as afterUs for the next page.
++  command getVisits
++    parameters
++      optional number beginMs
++      optional number endMs
++      boolean localOnly
++      optional number afterUs
++      optional boolean everyVisit
++    returns
++      array of VisitedPage pages
++      integer examined
++      optional number nextUs
++
++  # Deletes the default profile's visits in [beginMs, endMs), exactly those: the
++  # visits are listed first (in the range, of the pages named) and only they
++  # are removed, so a visit outside the range or of another page never goes, and
++  # the redirect chain a visit belongs to is not followed. The deletion event
++  # that follows has echo set. With pageKeys only the visits to those pages go:
++  # a page key is an address without its fragment, and every stored address that
++  # equals it or continues with a fragment counts. A pageKeys list that matches
++  # no stored address deletes nothing, and an empty list is refused: it must
++  # never mean every page. With syncedOnly only the visits another device made
++  # (addSyncedVisits) go. An absent bound is open. deleted counts the visits.
++  # The deletion is on disk before the command answers.
++  command deleteVisits
++    parameters
++      optional number beginMs
++      optional number endMs
++      optional array of string pageKeys
++      optional boolean syncedOnly
++    returns
++      integer deleted
++
++  # The default profile's default search engine (TemplateURLService). The
++  # engine is named by its prepopulate id (Google 1, Bing 3, Naver 67,
++  # Daum 68, DuckDuckGo 92, Ecosia 101, Brave 109, ...); 0 is an engine that
++  # is not a prepopulated one.
++  # Waits for the keywords to load. managed is true when a policy or an
++  # extension controls the default (the app does not change it then).
++  command getDefaultSearch
++    returns
++      boolean managed
++      # 0 when the default is not a prepopulated engine; absent when there is
++      # no default.
++      optional integer prepopulateId
++      optional string keyword
++      optional string name
++
++  # Makes the engine with this prepopulate id the user's default. An engine
++  # that is not in the profile's list (the region list) but is a known
++  # prepopulated one is added first. When expectedPrepopulateId is given and
++  # the current default is another one (the user changed it after the caller
++  # read it), fails with "Search changed" and changes nothing. Succeeds only
++  # when a read after the write shows that engine as the default; fails with
++  # "Search is managed" under a policy or extension, "Search engine unknown"
++  # for an id with no engine, and "Write not applied" when the default did
++  # not move.
++  command setDefaultSearch
++    parameters
++      integer prepopulateId
++      optional integer expectedPrepopulateId
++
++  # The default search engine changed (any source). prepopulateId is absent
++  # when there is no default.
++  event defaultSearchChanged
++    parameters
++      boolean managed
++      optional integer prepopulateId
++
++  # One of the fields the app syncs: a Chromium FieldType name (NAME_FULL,
++  # ADDRESS_HOME_STREET_ADDRESS, ADDRESS_HOME_ZIP, ADDRESS_HOME_COUNTRY,
++  # PHONE_HOME_WHOLE_NUMBER, EMAIL_ADDRESS) and its raw value ("" when unset).
++  type AddressField extends object
++    properties
++      string name
++      string value
++
++  # A local address profile of the default profile (never an account profile).
++  # guid is Chrome's profile id, a UUID. fields holds every synced field.
++  type Address extends object
++    properties
++      string guid
++      array of AddressField fields
++      # Milliseconds since the Unix epoch.
++      number dateModified
++      number dateLastUsed
++
++  # Every local address profile. Waits for autofill's data to load.
++  command getAddresses
++    returns
++      integer count
++      array of Address addresses
++
++  # Creates the profile with this guid when none exists, otherwise changes only
++  # the fields listed in values (an empty value clears one); every other field of
++  # the profile is kept. When expectedFields is given, the profile must have
++  # exactly those values for those fields now, else the call fails with
++  # "Address changed" and changes nothing. Waits until autofill has finished the
++  # write, then reads the profile back and returns it. Fails with
++  # "Write not applied" when the profile is missing (an add) or none of the
++  # fields that should have changed did.
++  command saveAddress
++    parameters
++      string guid
++      # The fields to set (a parameter cannot be called "fields": the protocol
++      # generator's deserializer already has a variable of that name).
++      array of AddressField values
++      optional array of AddressField expectedFields
++    returns
++      Address address
++
++  # Removes the profile. When expectedFields is given and the profile differs
++  # for those fields, fails with "Address changed" and removes nothing. False
++  # when there was no such profile. Answers removed only after a read shows it
++  # gone.
++  command removeAddress
++    parameters
++      string guid
++      optional array of AddressField expectedFields
++    returns
++      boolean removed
++
++  # Autofill's address data changed (also after the app's own writes).
++  event addressesChanged
+diff --git a/content/browser/devtools/devtools_pipe_handler.cc b/content/browser/devtools/devtools_pipe_handler.cc
+index 3c76d2306c..36ef4cd7f2 100644
+--- a/content/browser/devtools/devtools_pipe_handler.cc
++++ b/content/browser/devtools/devtools_pipe_handler.cc
+@@ -29,14 +29,18 @@
+ #include "base/functional/bind.h"
+ #include "base/logging.h"
+ #include "base/message_loop/message_pump_type.h"
++#include "base/supports_user_data.h"
+ #include "base/strings/string_util.h"
+ #include "base/synchronization/atomic_flag.h"
+ #include "base/task/sequenced_task_runner.h"
+ #include "base/task/single_thread_task_runner.h"
+ #include "base/threading/thread.h"
++#include "base/time/time.h"
+ #include "content/public/browser/browser_task_traits.h"
+ #include "content/public/browser/browser_thread.h"
+ #include "content/public/browser/devtools_agent_host.h"
++#include "content/public/browser/tab_ripple_sync_pipe.h"
++#include "content/public/browser/web_contents.h"
+ #include "content/public/common/content_switches.h"
+ #include "net/server/http_connection.h"
+ #include "third_party/inspector_protocol/crdtp/cbor.h"
+@@ -53,6 +57,15 @@ const size_t kWritePacketSize = 1 << 16;
+ namespace content {
+ 
+ namespace {
++const DevToolsAgentHostClient* sync_pipe_client = nullptr;
++const DevToolsAgentHost* sync_pipe_host = nullptr;
++const int kAgentTabKey = 0;
++// The mark of a tab the app's agent drives, kept on the WebContents.
++class AgentTabMark : public base::SupportsUserData::Data {
++ public:
++  explicit AgentTabMark(base::TimeTicks until) : until(until) {}
++  base::TimeTicks until;
++};
+ class PipeIOBase {
+  public:
+   explicit PipeIOBase(const char* thread_name)
+@@ -394,6 +407,42 @@ class PipeReaderCBOR : public PipeReaderBase {
+ 
+ // DevToolsPipeHandler ---------------------------------------------------
+ 
++bool IsTabRippleSyncPipe(const DevToolsAgentHost* host,
++                         const DevToolsAgentHostClient* client) {
++  return host && client && host == sync_pipe_host && client == sync_pipe_client;
++}
++
++void MarkTabRippleAgentTab(WebContents* web_contents, base::TimeDelta ttl) {
++  if (!web_contents) {
++    return;
++  }
++  if (!ttl.is_positive()) {
++    web_contents->RemoveUserData(&kAgentTabKey);
++    return;
++  }
++  web_contents->SetUserData(
++      &kAgentTabKey,
++      std::make_unique<AgentTabMark>(base::TimeTicks::Now() + ttl));
++}
++
++bool IsTabRippleAgentTab(WebContents* web_contents) {
++  if (!web_contents) {
++    return false;
++  }
++  auto marked = [](WebContents* contents) {
++    auto* mark =
++        static_cast<AgentTabMark*>(contents->GetUserData(&kAgentTabKey));
++    return mark && base::TimeTicks::Now() < mark->until;
++  };
++  if (marked(web_contents)) {
++    return true;
++  }
++  // A window the agent's tab opened (window.open, target=_blank) is the agent's
++  // too, from its first navigation on.
++  WebContents* opener = web_contents->GetFirstWebContentsInLiveOriginalOpenerChain();
++  return opener && opener != web_contents && marked(opener);
++}
++
+ DevToolsPipeHandler::DevToolsPipeHandler(int read_fd,
+                                          int write_fd,
+                                          base::OnceClosure on_disconnect)
+@@ -402,6 +451,8 @@ DevToolsPipeHandler::DevToolsPipeHandler(int read_fd,
+       write_fd_(write_fd) {
+   browser_target_ = DevToolsAgentHost::CreateForBrowser(
+       nullptr, DevToolsAgentHost::CreateServerSocketCallback());
++  sync_pipe_client = this;
++  sync_pipe_host = browser_target_.get();
+   browser_target_->AttachClient(this);
+ 
+   std::string str_mode = base::ToLowerASCII(
+@@ -431,6 +482,10 @@ void DevToolsPipeHandler::Shutdown() {
+   if (shutting_down_)
+     return;
+   shutting_down_ = true;
++  if (sync_pipe_client == this) {
++    sync_pipe_client = nullptr;
++    sync_pipe_host = nullptr;
++  }
+ 
+   // Disconnect from the target.
+   CHECK(browser_target_, base::NotFatalUntil::M159);
+diff --git a/content/public/browser/tab_ripple_sync_pipe.h b/content/public/browser/tab_ripple_sync_pipe.h
+new file mode 100644
+index 0000000000..8c5188278c
+--- /dev/null
++++ b/content/public/browser/tab_ripple_sync_pipe.h
+@@ -0,0 +1,20 @@
++#ifndef CONTENT_PUBLIC_BROWSER_TAB_RIPPLE_SYNC_PIPE_H_
++#define CONTENT_PUBLIC_BROWSER_TAB_RIPPLE_SYNC_PIPE_H_
++#include "base/time/time.h"
++#include "content/common/content_export.h"
++
++namespace content {
++class DevToolsAgentHost;
++class DevToolsAgentHostClient;
++class WebContents;
++// UI thread only. Match both endpoints of the direct browser pipe.
++CONTENT_EXPORT bool IsTabRippleSyncPipe(const DevToolsAgentHost* host,
++                                       const DevToolsAgentHostClient* client);
++// UI thread only. The app's agent drives this tab for `ttl` from now: the
++// history records its visits as the agent's, not the user's. A ttl that is not
++// positive ends the mark. Calling again renews it.
++CONTENT_EXPORT void MarkTabRippleAgentTab(WebContents* web_contents,
++                                          base::TimeDelta ttl);
++CONTENT_EXPORT bool IsTabRippleAgentTab(WebContents* web_contents);
++}  // namespace content
++#endif
+diff --git a/chrome/browser/history/history_tab_helper.cc b/chrome/browser/history/history_tab_helper.cc
+index cff7c3955c..9abee35d01 100644
+--- a/chrome/browser/history/history_tab_helper.cc
++++ b/chrome/browser/history/history_tab_helper.cc
+@@ -6,6 +6,7 @@
+ 
+ #include <optional>
+ #include <string>
++#include <vector>
+ 
+ #include "base/metrics/histogram_macros.h"
+ #include "build/build_config.h"
+@@ -18,6 +19,7 @@
+ #include "chrome/browser/renderer_host/chrome_navigation_ui_data.h"
+ #include "chrome/browser/translate/chrome_translate_client.h"
+ #include "components/actor/core/task_id.h"
++#include "components/dom_distiller/core/tabripple_frozen_url.h"
+ #include "components/history/content/browser/history_context_helper.h"
+ #include "components/history/core/browser/history_constants.h"
+ #include "components/history/core/browser/history_service.h"
+@@ -30,6 +32,7 @@
+ #include "content/public/browser/navigation_handle.h"
+ #include "content/public/browser/page.h"
+ #include "content/public/browser/render_frame_host.h"
++#include "content/public/browser/tab_ripple_sync_pipe.h"
+ #include "content/public/browser/web_contents.h"
+ #include "net/http/http_response_headers.h"
+ #include "third_party/blink/public/common/features.h"
+@@ -51,6 +54,7 @@
+ // Must come after headers that provide symbols used by @JniType.
+ #include "chrome/browser/history/jni_headers/HistoryTabHelper_jni.h"
+ #else
++#include "chrome/browser/ui/browser_init_state.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+ #endif
+@@ -152,6 +156,40 @@ actor::TaskId GetActorTaskId(content::WebContents* web_contents,
+   return task ? task->id() : actor::TaskId();
+ }
+ 
++// TabRipple: whether the tab is in one of the app's agent workspace windows, or
++// is a tab the app's agent drives right now (any window: the app marks it,
++// see content/public/browser/tab_ripple_sync_pipe.h). The app marks workspace
++// windows omit_from_session_restore when it creates them (patch 0002), so a
++// visit made there is the agent's and not the user's: it is recorded as
++// SOURCE_ACTOR, which keeps it out of the address bar suggestions, the Most
++// Visited tiles and the app's device sync.
++bool IsInTabRippleAgentWindow(WebContents* web_contents) {
++#if BUILDFLAG(IS_ANDROID)
++  return content::IsTabRippleAgentTab(web_contents);
++#else
++  BrowserWindowInterface* browser =
++      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(web_contents);
++  const BrowserInitState* state =
++      browser ? BrowserInitState::From(browser) : nullptr;
++  return (state && state->omit_from_session_restore()) ||
++         content::IsTabRippleAgentTab(web_contents);
++#endif  // BUILDFLAG(IS_ANDROID)
++}
++
++// TabRipple: reviving a frozen tab navigates the saved copy
++// (tabripple://frozen/<id>?u=<original>) back to the page's own address. The
++// page was recorded when it was visited, so this return is not a new visit:
++// the visit count and the last visit time stay as they were.
++bool IsTabRippleFrozenRevival(content::NavigationHandle* navigation_handle) {
++  const GURL original = tabripple::GetFrozenPageOriginalUrl(
++      navigation_handle->GetPreviousPrimaryMainFrameURL());
++  if (!original.is_valid()) {
++    return false;
++  }
++  const std::vector<GURL>& chain = navigation_handle->GetRedirectChain();
++  return !chain.empty() && chain.front().EqualsIgnoringRef(original);
++}
++
+ history::VisitContextAnnotations::BrowserType GetBrowserType(
+     WebContents* web_contents) {
+ #if BUILDFLAG(IS_ANDROID)
+@@ -349,12 +387,13 @@ history::HistoryAddPageArgs HistoryTabHelper::CreateHistoryAddPageArgs(
+ 
+   const actor::TaskId actor_task_id =
+       GetActorTaskId(web_contents(), chrome_ui_data);
++  const bool tabripple_agent = IsInTabRippleAgentWindow(web_contents());
+ 
+   // If the visit was initiated by an actor, it should not contribute to the
+   // Most Visited tiles in the NTP. We also don't want to count 404 navigations
+   // as visits when calculating the Most Visited.
+   const bool should_consider_for_ntp_most_visited =
+-      !actor_task_id && http_response_code != 404 &&
++      !actor_task_id && !tabripple_agent && http_response_code != 404 &&
+       ShouldConsiderForNtpMostVisited(*web_contents(), navigation_handle);
+ 
+   // Reloads do not result in calling TitleWasSet() (which normally sets
+@@ -446,7 +485,8 @@ history::HistoryAddPageArgs HistoryTabHelper::CreateHistoryAddPageArgs(
+       history::ContextIDForWebContents(web_contents()), nav_entry_id,
+       navigation_handle->GetNavigationId(), referrer_url,
+       navigation_handle->GetRedirectChain(), page_transition, hidden,
+-      actor_task_id ? history::SOURCE_ACTOR : history::SOURCE_BROWSED,
++      (actor_task_id || tabripple_agent) ? history::SOURCE_ACTOR
++                                         : history::SOURCE_BROWSED,
+       response_code_category, navigation_handle->DidReplaceEntry(),
+       should_consider_for_ntp_most_visited, visit_context_ephemerality, title,
+       top_level_url, frame_url, opener,
+@@ -532,6 +572,12 @@ void HistoryTabHelper::DidFinishNavigation(
+     return;
+   }
+ 
++  // TabRipple: a frozen tab coming back to its page is not a new visit.
++  if (navigation_handle->IsInPrimaryMainFrame() &&
++      IsTabRippleFrozenRevival(navigation_handle)) {
++    return;
++  }
++
+   // No-state prefetch should not update history. The prefetch will have its own
+   // WebContents with all observers (including |this|), and go through the
+   // normal flow of a navigation, including commit.
+diff --git a/components/history/core/browser/history_types.h b/components/history/core/browser/history_types.h
+index 71853a7f16..7b086825d7 100644
+--- a/components/history/core/browser/history_types.h
++++ b/components/history/core/browser/history_types.h
+@@ -796,6 +796,9 @@ class DeletionInfo {
+     // All foreign visits are being deleted (i.e. visits that occurred on
+     // another device but were synced to this device).
+     kDeleteAllForeignVisits,
++    // TabRipple: the app's own deletion of an exact list of visits (a clear
++    // received from another device), never a user action.
++    kTabRippleSync,
+     kOther,
+   };
+ 
+diff --git a/components/history/core/browser/expire_history_backend.h b/components/history/core/browser/expire_history_backend.h
+index 5a734ae23c..a4b0adbcdb 100644
+--- a/components/history/core/browser/expire_history_backend.h
++++ b/components/history/core/browser/expire_history_backend.h
+@@ -107,6 +107,12 @@ class ExpireHistoryBackend {
+   void ExpireVisits(const VisitVector& visits,
+                     DeletionInfo::Reason deletion_reason);
+ 
++  // TabRipple: like ExpireVisits(), but removes exactly `visits`: the
++  // referring visits of a redirect chain are not followed, so no visit outside
++  // the list goes.
++  void ExpireVisitsExactly(const VisitVector& visits,
++                           DeletionInfo::Reason deletion_reason);
++
+   // Expires all visits before and including the given time, updating the URLs
+   // accordingly.
+   void ExpireHistoryBeforeForTesting(base::Time end_time);
+@@ -233,7 +239,8 @@ class ExpireHistoryBackend {
+                             const DeletionTimeRange& time_range,
+                             const std::set<GURL>& restrict_urls,
+                             DeletionType type,
+-                            DeletionInfo::Reason deletion_reason);
++                            DeletionInfo::Reason deletion_reason,
++                            bool follow_redirects = true);
+ 
+   // Deletes the favicons listed in `effects->affected_favicons` if they are
+   // unused. Fails silently (we don't care about favicons so much, so don't want
+diff --git a/components/history/core/browser/expire_history_backend.cc b/components/history/core/browser/expire_history_backend.cc
+index deedebf63a..2a3c8ceaa0 100644
+--- a/components/history/core/browser/expire_history_backend.cc
++++ b/components/history/core/browser/expire_history_backend.cc
+@@ -291,16 +291,26 @@ void ExpireHistoryBackend::ExpireVisits(const VisitVector& visits,
+                        DELETION_USER_INITIATED, deletion_reason);
+ }
+ 
++void ExpireHistoryBackend::ExpireVisitsExactly(
++    const VisitVector& visits,
++    DeletionInfo::Reason deletion_reason) {
++  ExpireVisitsInternal(visits, DeletionTimeRange::Invalid(), {},
++                       DELETION_USER_INITIATED, deletion_reason,
++                       /*follow_redirects=*/false);
++}
++
+ void ExpireHistoryBackend::ExpireVisitsInternal(
+     const VisitVector& visits,
+     const DeletionTimeRange& time_range,
+     const std::set<GURL>& restrict_urls,
+     DeletionType type,
+-    DeletionInfo::Reason deletion_reason) {
++    DeletionInfo::Reason deletion_reason,
++    bool follow_redirects) {
+   if (visits.empty())
+     return;
+ 
+-  const VisitVector visits_and_redirects = GetVisitsAndRedirectParents(visits);
++  const VisitVector visits_and_redirects =
++      follow_redirects ? GetVisitsAndRedirectParents(visits) : visits;
+ 
+   DeleteEffects effects;
+   DeleteVisitRelatedInfo(visits_and_redirects, &effects);
+diff --git a/components/history/core/browser/history_backend.h b/components/history/core/browser/history_backend.h
+index 48ed4c4541..603d2cbf44 100644
+--- a/components/history/core/browser/history_backend.h
++++ b/components/history/core/browser/history_backend.h
+@@ -743,6 +743,10 @@ class HistoryBackend : public base::RefCountedThreadSafe<HistoryBackend>,
+   bool RemoveVisits(const VisitVector& visits,
+                     DeletionInfo::Reason deletion_reason);
+ 
++  // TabRipple: removes exactly `visits` (no redirect parents of a chain).
++  bool RemoveVisitsExactly(const VisitVector& visits,
++                           DeletionInfo::Reason deletion_reason);
++
+   // Returns the `VisitSource` associated with each one of the passed visits.
+   // If there is no entry in the map for a given visit, that means the visit
+   // was `SOURCE_BROWSED`. Returns false if there is no `HistoryDatabase`.
+diff --git a/components/history/core/browser/history_backend.cc b/components/history/core/browser/history_backend.cc
+index 84e5a62946..f04f484717 100644
+--- a/components/history/core/browser/history_backend.cc
++++ b/components/history/core/browser/history_backend.cc
+@@ -2004,6 +2004,20 @@ bool HistoryBackend::RemoveVisits(const VisitVector& visits,
+   return true;
+ }
+ 
++bool HistoryBackend::RemoveVisitsExactly(const VisitVector& visits,
++                                         DeletionInfo::Reason deletion_reason) {
++  if (!db_) {
++    return false;
++  }
++
++  expirer_.ExpireVisitsExactly(visits, deletion_reason);
++  // Force a commit, as ExpireHistoryBetween does: the caller answers that the
++  // visits are gone, so they must be on disk first, not after a scheduled
++  // commit that a crash can come before.
++  Commit();
++  return true;
++}
++
+ bool HistoryBackend::GetVisitsSource(const VisitVector& visits,
+                                      VisitSourceMap* sources) {
+   if (!db_) {
+diff --git a/components/history/core/browser/history_service_observer.h b/components/history/core/browser/history_service_observer.h
+index f9b4328c99..919113b14c 100644
+--- a/components/history/core/browser/history_service_observer.h
++++ b/components/history/core/browser/history_service_observer.h
+@@ -5,6 +5,7 @@
+ #ifndef COMPONENTS_HISTORY_CORE_BROWSER_HISTORY_SERVICE_OBSERVER_H_
+ #define COMPONENTS_HISTORY_CORE_BROWSER_HISTORY_SERVICE_OBSERVER_H_
+ 
++#include "base/time/time.h"
+ #include "components/history/core/browser/history_types.h"
+ #include "components/history/core/browser/keyword_id.h"
+ 
+@@ -72,6 +73,14 @@ class HistoryServiceObserver {
+   virtual void OnHistoryDeletions(HistoryService* history_service,
+                                   const DeletionInfo& deletion_info) {}
+ 
++  // TabRipple: the user (clear browsing data, chrome.browsingData) asked to
++  // delete the history in [begin, end) (a null begin and a null or maximal end
++  // mean no bound). Called when the request is made, also when nothing is
++  // found to delete, so no OnHistoryDeletions follows.
++  virtual void OnHistoryDeleteRequested(HistoryService* history_service,
++                                        base::Time begin,
++                                        base::Time end) {}
++
+   // Is called to notify when `history_service` has finished loading.
+   virtual void OnHistoryServiceLoaded(HistoryService* history_service) {}
+ 
+diff --git a/components/history/core/browser/history_service.cc b/components/history/core/browser/history_service.cc
+index 357a996376..dbf2076e63 100644
+--- a/components/history/core/browser/history_service.cc
++++ b/components/history/core/browser/history_service.cc
+@@ -1778,6 +1778,9 @@ void HistoryService::DeleteLocalAndRemoteHistoryBetween(
+         /*restrict_urls=*/{}, begin_time, end_time, base::DoNothing(),
+         partial_traffic_annotation);
+   }
++  for (HistoryServiceObserver& observer : observers_) {
++    observer.OnHistoryDeleteRequested(this, begin_time, end_time);
++  }
+   ExpireHistoryBetween(/*restrict_urls=*/{}, app_id, begin_time, end_time,
+                        /*user_initiated=*/true, std::move(callback), tracker);
+ }

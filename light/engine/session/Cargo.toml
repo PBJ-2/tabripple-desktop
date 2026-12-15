@@ -1,0 +1,42 @@
+# TabRipple's own code, licensed under the Apache License, Version 2.0 (see the LICENSE file at the repository root).
+# V8 쪽 세션: 문서 모델(tabripple-read-model)을 JS 객체로 보여 주는 바인딩, 작은 JS 환경, 작업 스케줄러.
+# 가져오기는 `FetchPort` 하나로만 나가고 여기에는 소켓 라이브러리를 들이지 않는다.
+[package]
+name = "tabripple-read-session"
+version = "0.1.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+description = "TabRipple Light 세션: deno_core 위의 노드 정체성·분리 노드 수명·WebIDL·이벤트·MutationObserver·타이머·저장소·history와 작업 스케줄러"
+
+[lib]
+name = "tabripple_read_session"
+path = "src/lib.rs"
+
+[features]
+# 강제 GC 호출(`Session::force_gc`)을 노출한다. 설계 문서 3.2의 필수 GC 시험이 쓴다. 제품 빌드에서는 켜지 않는다.
+force-gc = []
+
+[dependencies]
+tabripple-read-model = { path = "../model" }
+# 페이지 쿠키 항아리(`document.cookie`): 중개자의 항아리와 다른 인스턴스다
+tabripple-cookie-state = { path = "../cookies" }
+deno_core = "0.412"
+deno_error = "0.7"
+# FuturesUnordered(스크립트·모듈 가져오기 동시 진행)와 noop waker. deno_core가 이미 끌어오는 버전이다.
+futures-util = "0.3"
+html5ever = "0.39"
+markup5ever = "0.39"
+serde = { version = "1", features = ["derive"] }
+# import map(`<script type="importmap">`) 본문 읽기. deno_core가 이미 끌어오는 버전이다.
+serde_json = "1"
+url = "2"
+tokio = { version = "1", features = ["rt", "time"] }
+# crypto.getRandomValues·randomUUID의 난수(운영체제 CSPRNG, I/O 경로 추가 없음)
+getrandom = "0.2"
+
+[dev-dependencies]
+# 같은 크레이트를 force-gc 기능과 함께 다시 의존해 `cargo test`에서만 강제 GC 시험을 켠다.
+tabripple-read-session = { path = ".", features = ["force-gc"] }
+tokio = { version = "1", features = ["rt", "time", "macros"] }
+libc = "0.2"

@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Animated images</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+body{margin:0;font:16px/1.5 sans-serif;color:#1f2328;background:#fff}
+main{max-width:880px;margin:0 auto;padding:16px}
+.pad{height:1300px;background:linear-gradient(#fff,#eef2ff)}
+.demo{display:block;max-width:100%;height:auto;border-radius:6px}
+a.frame{display:inline-block;padding:4px;border:1px solid #d1d9e0}
+.row{display:flex;gap:12px;align-items:flex-start}
+.gallery{width:300px;overflow-x:auto;white-space:nowrap;font-size:0;border:1px solid #d1d9e0}
+.gallery img{width:200px;height:100px;margin-right:8px}
+.covered{position:relative;display:inline-block;font-size:0}
+.covered span{position:absolute;left:0;top:0;width:60px;height:40px;background:#c62828}
+</style>
+</head><body><main>
+<h1>Animated images</h1>
+<p>An animated PNG in view and another one below the fold. Both have switched to their second frame long before the freeze.</p>
+<p><img id="top" src="img/anim.png" width="320" height="160" alt="in view"></p>
+<!-- 움직이지만 장면이 모두 같은 그림(anim-same.png): 원본으로 남아도 복사본이 동결 때와 같게 보인다. 오리지 않아야 하는 자리를 본다 -->
+<div class="row">
+  <div class="gallery"><img id="inbox" src="img/anim-same.png" alt="whole inside a scroller"><img id="clipped" src="img/anim-same.png" alt="half clipped by the scroller"></div>
+  <img id="mirrored" src="img/anim-same.png" width="120" height="60" style="transform:scaleX(-1)" alt="mirrored">
+  <span class="covered"><img id="covered" src="img/anim-same.png" width="120" height="60" alt="covered"><span></span></span>
+  <img id="nohit" src="img/anim-same.png" width="120" height="60" style="pointer-events:none" alt="no pointer events">
+</div>
+<div class="pad"></div>
+<p><a class="frame" href="plain.html"><img id="below" class="demo" src="img/anim-b.png" width="640" alt="below the fold"></a></p>
+<p>A still image beside it stays as it is: <img id="still" src="img/t0.png" width="160" height="120" alt="still"></p>
+<div style="height:600px"></div>
+</main></body></html>
