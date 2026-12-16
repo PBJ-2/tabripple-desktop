@@ -28,6 +28,10 @@
 #   "실제 너비 그대로, 높이만 1픽셀 다름"으로 바꾼다. 1×1이면 페이지가 촬영마다 너비 1px로 줄었다 돌아와, 너비 미디어 쿼리가 바뀌고 resize 이벤트가 나고
 #   반응형 스크립트가 돈다(동결 촬영 중 슬라이드가 넘어가고, 첫 화면 동영상이 사라진 채 돌아오지 않았다). 크기를 두 번 정하는 우회(crbug.com/40727379)는
 #   두 번째 값이 첫 번째와 달라야 동작하므로 임시 크기는 여전히 최종 크기와 다르게 둔다.
+#   0006-allow-devtools-docking.patch: CEF의 chrome_browser_browser.patch가 DevToolsWindow::Create에서 강제로 끈 can_dock을
+#   GetDevToolsURL 직전에 크로미움 원래 검사(CanDockDevtools) 결과로 되살린다(CEF 패치 본문은 건드리지 않아 gclient_hook.py 검사를 통과한다).
+#   크롬 방식 CEF 브라우저는 모두 cef_delegate()가 있어 개발자 도구가 늘 따로 뜬 창으로만 열리고 "Dock side" 메뉴가 숨겨졌다. 앱은 ShowDevTools를 부르지 않고
+#   크롬 명령(IDC_DEV_TOOLS*)과 컨텍스트 메뉴 "검사"로만 열므로 CEF 쪽 창 처리가 필요 없다. 붙일 수 없는 창은 크롬 원래 검사(CanDockDevtools)가 그대로 막는다.
 #   크로미움을 올린 뒤 패치가 맞지 않으면 빌드 전에 분명한 오류로 멈춘다: 새 소스에 맞춰 패치를 다시 만든다.
 # 브랜딩: 배포본(7단계)을 만든 직후 rebrand.py가 배포본 사본의 locale.pak(모든 언어)에서 제품 이름 "Chromium"을 "TabRipple"(한국어 "탭리플", 조사 포함)로 바꾼다.
 #   소스(.grd/.xtb)는 고치지 않는다: 메시지 번호가 영어 원문의 지문이라 원문을 고치면 모든 번역 연결이 끊긴다. 이유와 규칙(그대로 두는 글)은 rebrand.py 머리말, 시험은 test_rebrand.py.

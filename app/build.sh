@@ -44,7 +44,7 @@ unset MACOSX_DEPLOYMENT_TARGET
 export CMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS"
 unset TR_DISTRIBUTION
 unset TR_PUBLIC_ALPHA
-BUILD_NUMBER=0.1.1
+BUILD_NUMBER=0.1.2
 DIST_PLIST=""
 if [ "$DISTRIBUTION" = 1 ]; then
   if [ "$#" != 1 ] || [ "${TABRIPPLE_SIGN_IDENTITY:-}" = - ]; then
@@ -142,6 +142,11 @@ case "$CEF_DIST" in
     # 패치 0005(화면 밖까지 찍을 때 임시 화면 폭을 그대로 둔다)가 없는 배포본으로 만든 앱은 사본을 만들 때마다 페이지가 1×1 화면과 폭 변화를 본다
     if ! grep -qx "patch: 0005-capture-keeps-view-width.patch $(shasum -a 256 "$HERE/../scripts/patches/chromium/0005-capture-keeps-view-width.patch" | cut -c1-12)" "$CODECS_DIR/TABRIPPLE-BUILD.txt" 2>/dev/null; then
       echo "코덱 CEF에 크로미움 패치 0005-capture-keeps-view-width가 지금 저장소 판으로 들어 있지 않습니다: $CEF_DIR (../scripts/build-cef.sh로 다시 빌드해 주세요)" >&2
+      exit 1
+    fi
+    # 패치 0006(개발자 도구를 창에 붙이는 것을 다시 허용한다)이 없는 배포본으로 만든 앱은 개발자 도구가 늘 따로 뜬 창으로만 열리고 "Dock side" 메뉴가 없다
+    if ! grep -qx "patch: 0006-allow-devtools-docking.patch $(shasum -a 256 "$HERE/../scripts/patches/chromium/0006-allow-devtools-docking.patch" | cut -c1-12)" "$CODECS_DIR/TABRIPPLE-BUILD.txt" 2>/dev/null; then
+      echo "코덱 CEF에 크로미움 패치 0006-allow-devtools-docking이 지금 저장소 판으로 들어 있지 않습니다: $CEF_DIR (../scripts/build-cef.sh로 다시 빌드해 주세요)" >&2
       exit 1
     fi
     export CEF_PATH="$CEF_DIR"
@@ -248,7 +253,7 @@ write_plist() { # $1=경로 $2=실행파일명 $3=번들ID $4=헬퍼 여부
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
-<key>CFBundleShortVersionString</key><string>0.1.1</string>
+<key>CFBundleShortVersionString</key><string>0.1.2</string>
 <key>CFBundleDevelopmentRegion</key><string>English</string>
 <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
 $DIST_PLIST
