@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><title>frame-shift</title>
+<style>body{margin:0}.sp{height:1440px;background:#eef;font:40px sans-serif;padding:20px;box-sizing:border-box}.ban{height:60px;background:#fd8;font:22px sans-serif}iframe{display:block;margin-left:40px;width:500px;height:120px;border:1px solid #999}</style>
+<script>
+// 시험용: 같은 출처 iframe(안에 링크가 하나) 위에 두 번째 불러오기부터(`k` 질의 값별로 기억) `ins=1`이면 60px 띠가 끼어 프레임이 그만큼 아래로 밀린다.
+window.R = {};
+const P = new URLSearchParams(location.search);
+const key = 'seen-' + (P.get('k') || 'x');
+const later = localStorage.getItem(key) === '1';
+localStorage.setItem(key, '1');
+addEventListener('DOMContentLoaded', () => {
+  if (later && P.get('ins')) { const b = document.createElement('div'); b.className = 'ban'; b.textContent = 'banner'; document.getElementById('sp').after(b); }
+});
+</script>
+<div class="sp" id="sp">spacer</div><iframe id="f" src="/frame-shift-inner.html"></iframe><div style="height:1000px"></div>

@@ -3,11 +3,11 @@
 </p>
 
 <p align="center">
-  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="../../releases/tag/v0.1.2-alpha">Download macOS .dmg (Notarized)</a> · <a href="SECURITY.md">Security</a> · <a href="PRIVACY.md">Privacy</a> · <a href="../../actions/workflows/ci.yml">CI</a>
+  <strong>English</strong> · <a href="README.ko.md">한국어</a> · <a href="../../releases/tag/v0.1.3-alpha">Download macOS .dmg (Notarized)</a> · <a href="SECURITY.md">Security</a> · <a href="PRIVACY.md">Privacy</a> · <a href="../../actions/workflows/ci.yml">CI</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.2--alpha-FF541C" alt="version" />
+  <img src="https://img.shields.io/badge/version-0.1.3--alpha-FF541C" alt="version" />
   <img src="https://img.shields.io/badge/Rust-100%25%20above%20CEF-DEA584?logo=rust&logoColor=white" alt="100% Rust above CEF" />
   <img src="https://img.shields.io/badge/MCP%20%2B%20CLI-Any%20AI%20Agent-16A34A" alt="MCP and CLI" />
   <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20%C2%B7%20Apple%20Silicon-lightgrey" alt="platform" />
@@ -21,7 +21,7 @@
 2. **Hidden AI Workspaces for Any MCP or CLI Agent** — Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, OpenClaw, or shell scripts drive real Chromium windows using your logins — **invisible on screen, click-through, zero focus stealing**, over a local Unix socket (`0600`, no network port) plus a **sandboxed V8 light reader (`web_read`)** that extracts pages without opening a tab.
 3. **100% Rust Above Chromium** — Tab freezing, SSIM verification, Revive Cover, macOS AppKit/CoreAnimation UI, hidden windows, MCP/CLI QuickJS server, sandboxed V8 broker, and encrypted local archive are all native Rust.
 
-> **Experimental alpha (`v0.1.2-alpha`).** Please check [Known limitations](#known-limitations) before installing. No auto-updater and no promise of ongoing maintenance.
+> **Experimental alpha (`v0.1.3-alpha`).** Please check [Known limitations](#known-limitations) before installing. No auto-updater and no promise of ongoing maintenance.
 
 ---
 
@@ -55,7 +55,7 @@
 ## Quick start
 
 ### 1. Install (Developer ID signed & Apple notarized)
-Download `TabRipple-Desktop-0.1.2-alpha-arm64.dmg` from [Releases](../../releases), drag **TabRipple Desktop** to `/Applications`, and launch it. *(The app must be running for agents to connect.)*
+Download `TabRipple-Desktop-0.1.3-alpha-arm64.dmg` from [Releases](../../releases), drag **TabRipple Desktop** to `/Applications`, and launch it. *(The app must be running for agents to connect.)*
 
 ### 2. Connect any AI agent (MCP or CLI)
 
@@ -147,7 +147,7 @@ Full details: [`SECURITY.md`](SECURITY.md) (vulnerability reporting, sandbox, va
 ```sh
 # 1. SHA-256 checksum (both files from the official GitHub Release page, same folder;
 #    also compare the hash with the one in the Release notes)
-shasum -a 256 -c TabRipple-Desktop-0.1.2-alpha-arm64.dmg.sha256
+shasum -a 256 -c TabRipple-Desktop-0.1.3-alpha-arm64.dmg.sha256
 
 # 2a. Publisher and hardened runtime (after copying the app to /Applications): this only prints.
 #     Check for "Authority=Developer ID Application", compare "TeamIdentifier" with the Team ID in the
@@ -176,6 +176,7 @@ More detail, including `xcrun stapler validate`, is in [`SECURITY.md`](SECURITY.
 - **Unbranded Chromium `Sec-CH-UA`** — strict portals (e.g. Apple ID / App Store Connect) may reject sign-in.
 - **Korean-primary custom UI** — TabRipple Settings, AI overlay, and archive pages are currently Korean-primary (Chromium UI/menus follow your macOS language).
 - **No auto-updater & device sync disabled** — `device-sync` is off in public alpha builds (a residual "Device sync" item from patch `0003` only opens Settings and sends zero network requests).
+- **Windows of non-default profiles are not restored** — after you quit and relaunch, only Default-profile windows come back.
 
 ---
 
@@ -187,7 +188,7 @@ app/         Pure Rust macOS CEF 156 host: AppKit/CoreAnimation UI, hidden works
 agent/       Pure Rust `tabripple` CLI + MCP server (QuickJS `run` runtime), workspaces, SKILL.md
 light/       Pure Rust `tabripple-light` sandboxed V8 + html5ever reader & fetch broker (`web_read`)
 sync/        Pure Rust device-sync client & HPKE/ChaCha20 wire crypto (`sync-proto`) — disabled in alpha
-scripts/     `build-cef.sh` (codecs CEF), 5 Chromium patches (`patches/chromium/`), release tooling
+scripts/     `build-cef.sh` (codecs CEF), 6 Chromium patches (`patches/chromium/`), release tooling
 ```
 
 <details>

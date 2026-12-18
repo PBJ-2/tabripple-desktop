@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width"><script src="/parity/parity.js"></script><title>responsive scrolled</title>
+<!-- 좁은 화면에서 머리가 낮아지고 칸이 한 줄로 쌓이는 반응형 목록(books.toscrape의 부트스트랩 격자와 같은 꼴). 타일이 여러 장 찍히도록 길다 -->
+<style>body{margin:0;font:20px sans-serif}.head{height:160px;background:#eee}ul{margin:0;padding:0 40px;list-style:none}li{display:inline-block;width:25%;height:220px;vertical-align:top}
+@media (max-width:767px){.head{height:90px}li{width:100%}}</style>
+<div class="head">Shop header</div>
+<ul id="l"></ul><div style="height:600px"></div>
+<script>for (let i = 1; i <= 160; i++) l.insertAdjacentHTML('beforeend', `<li><a data-p="b${i}" href="dest.html?from=b${i}">Book ${i}</a></li>`);</script>

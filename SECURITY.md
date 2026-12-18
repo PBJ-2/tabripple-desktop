@@ -113,10 +113,10 @@ folder that contains the downloaded `.dmg` and `.sha256` files from [Releases](.
 **1. SHA-256 checksum**
 
 ```sh
-shasum -a 256 -c TabRipple-Desktop-0.1.2-alpha-arm64.dmg.sha256
+shasum -a 256 -c TabRipple-Desktop-0.1.3-alpha-arm64.dmg.sha256
 ```
 
-Expected output: `TabRipple-Desktop-0.1.2-alpha-arm64.dmg: OK`.
+Expected output: `TabRipple-Desktop-0.1.3-alpha-arm64.dmg: OK`.
 
 A `.sha256` file only proves that the `.dmg` next to it was not corrupted. It proves nothing if both files came from a
 mirror or an unofficial link, because whoever replaced the `.dmg` could replace the checksum too. Download both files
@@ -145,7 +145,7 @@ codesign --verify --deep --strict --verbose=2 "/Applications/TabRipple Desktop.a
 
 ```sh
 spctl -a -vv -t exec "/Applications/TabRipple Desktop.app"
-xcrun stapler validate TabRipple-Desktop-0.1.2-alpha-arm64.dmg
+xcrun stapler validate TabRipple-Desktop-0.1.3-alpha-arm64.dmg
 ```
 
 Expected: `accepted` with `source=Notarized Developer ID`, and `The validate action worked!`.

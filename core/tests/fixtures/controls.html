@@ -34,6 +34,8 @@ addEventListener('DOMContentLoaded', () => {
     document.body.appendChild(lab);
     q.setAttribute('aria-labelledby', 'qlab');
   }
+  // 사이트 단축키: `/`를 누르면 비밀번호 칸으로 초점을 옮긴다
+  if (P.get('slashpw')) addEventListener('keydown', (e) => { if (e.key === '/') { e.preventDefault(); document.getElementById('pw').focus(); } });
   if (P.get('qmove')) q.addEventListener('focus', () => setTimeout(() => document.getElementById('q2').focus(), 90));
 });
 </script>

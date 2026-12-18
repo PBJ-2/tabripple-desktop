@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>late-nav</title>
+<div id="slot" style="height:60px;margin:20px 40px"></div><p style="margin:40px">The menu above is drawn by script after 500 ms.</p>
+<script>setTimeout(() => { document.getElementById("slot").innerHTML = `<a data-p="late" href="dest.html?from=late">Dashboard</a> &nbsp; <a data-p="late2" href="dest.html?from=late2">Settings</a>`; }, 500);</script>

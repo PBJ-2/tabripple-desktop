@@ -243,7 +243,7 @@ fn perf_ready(v: &Value) -> bool {
 }
 
 fn shown(v: &Value) -> bool {
-    one_entry_each(v) && v["section"] == true && v["sectionCount"] == 1 && v["switcherHidden"] == true && v["cards"].as_array().is_some_and(|c| c.len() == 6 && c.iter().all(|c| c["visible"] == true))
+    one_entry_each(v) && v["section"] == true && v["sectionCount"] == 1 && v["switcherHidden"] == true && v["cards"].as_array().is_some_and(|c| c.len() == chrome_settings::CARD_IDS.len() && c.iter().all(|c| c["visible"] == true))
 }
 
 fn field<'a>(v: &'a Value, key: &str) -> &'a Value {
@@ -515,7 +515,7 @@ async fn while_one_card_saves_every_card_is_visibly_disabled() {
     let hide_before = agent.settings().hide_user_tab_values;
     let f = t.scroll_to_field("memory:deep").await;
     t.click_at(&f["rect"]).await;
-    let v = t.until("every card is disabled while one saves", |v| v["cards"].as_array().is_some_and(|c| c.len() == 6 && c.iter().all(|c| c["inert"] == true))).await;
+    let v = t.until("every card is disabled while one saves", |v| v["cards"].as_array().is_some_and(|c| c.len() == chrome_settings::CARD_IDS.len() && c.iter().all(|c| c["inert"] == true))).await;
     assert_eq!(card(&v, "memory")["flash"], Value::Null);
     // 다른 칸의 켜고 끄기를 눌러도 아무 일도 없다(바뀐 모양도 되돌아감도 없다)
     let f = t.scroll_to_field("ai:hide_user_tab_values").await;
@@ -677,7 +677,7 @@ async fn tabripple_settings_live_inside_chrome_settings() {
     assert_eq!(v["menus"][0]["selected"], true, "{v:#}");
     assert_eq!(v["menus"][0]["chromeSelected"], json!([]), "Chrome's items are not selected");
     let titles: Vec<&str> = v["cards"].as_array().unwrap().iter().map(|c| c["title"].as_str().unwrap()).collect();
-    assert_eq!(titles, [t::NEVER_TITLE, t::LIVE_TITLE, t::MEMORY_TITLE, t::AI_TITLE, t::PAIR_TITLE, t::WIPE_TITLE]);
+    assert_eq!(titles, [t::NEVER_TITLE, t::LIVE_TITLE, t::MEMORY_TITLE, t::AI_TITLE, t::PAIR_TITLE, t::SECURITY_TITLE, t::WIPE_TITLE]);
 
     // 4. 보이는 값이 앱의 값과 같다
     let prefs = ctl.prefs();

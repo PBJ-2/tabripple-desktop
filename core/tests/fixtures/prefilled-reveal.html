@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><title>prefilled-reveal</title>
+<body style="margin:0"><p>a login page: the site prefills a password field (name says nothing secret) and a toggle reveals it as text</p>
+<button id="b" style="width:120px;height:40px" onclick="document.getElementById('f1').type='text'">show</button>
+<input id="f1" name="field1" type="password" style="width:300px;height:30px">
+<!--split-->
+<script>
+document.getElementById('f1').value = 'Zq9-prefilled-pw';
+</script>

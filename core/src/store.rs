@@ -144,6 +144,17 @@ pub struct VideoPos {
     pub t: f64,
 }
 
+/// 최상위 문서의 iframe 상자(문서 좌표, CSS px)와 그 주소. 복사본에는 다른 사이트 프레임 안의 것이 적혀 있지 않다:
+/// 그 자리의 눌림은 되살린 페이지의 같은 프레임 같은 자리에 진짜 눌림으로 보낸다(`cover::Inner::replay_frame_click`).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct FrameRect {
+    pub x: f64,
+    pub y: f64,
+    pub w: f64,
+    pub h: f64,
+    pub src: String,
+}
+
 /// 링크 사각형(문서 좌표, CSS px).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct LinkRect {
@@ -166,6 +177,16 @@ pub struct LinkRect {
     /// 이 칸이 없던 복사본이면 None(그때는 `new_tab`만 견준다).
     #[serde(default)]
     pub target: Option<String>,
+    /// 같은 출처의 iframe 안 링크다(`layers::frame_links`): 되살린 페이지에서 그 링크를 찾지 못하면 만들어 누르지 않는다(최상위 문서에서 만든 링크는 그 프레임이 아니라 탭을 옮긴다).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub frame: bool,
+    /// 프레임 안 링크의 그 프레임 문서 주소(`documentURL`). 되살린 페이지에서 그 주소의 프레임 문서가 하나뿐이면 자리가 아니라 그 프레임으로 고른다(`copy_link`):
+    /// 프레임 위에 줄이 끼어 자리가 밀려도 같은 프레임이다. 이 칸이 없던 복사본은 빈 글(자리로만 가린다).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub fu: String,
+    /// 그 링크(또는 가장 가까운 조상)의 `title`: 이미지 복사본의 링크 앵커에도 달아 마우스를 올리면 같은 풍선 도움말이 뜬다. 없으면 빈 글.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
 }
 
 fn yes() -> bool {
@@ -190,6 +211,13 @@ pub struct TextRect {
     /// 동결 때 이 글자를 고를 수 없었다(`user-select: none`: 단추·메뉴의 이름 …). 이미지 복사본에서도 끌어 고르거나 더블클릭해도 고르지 않는다.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub nosel: bool,
+    /// 앞 글자 상자와 이어지지 않을 때(`join` 0) 크롬이 고른 글을 옮기며 둘 사이에 넣는 글: 블록 사이 "\n", 문단·제목 뒤 "\n\n", 표 칸 사이 "\t", `<br>`마다 "\n".
+    /// 이미지 복사본은 이것을 크기 없는 글로 두어 고르고 복사한 글이 살아 있는 페이지와 같다(`frozen_page::text_layer`). 이 칸이 없던 옛 복사본은 상자 사이에 아무것도 없다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sep: String,
+    /// 그 글의 가장 가까운 조상의 `title`(없으면 빈 글): 이미지 복사본의 글자 상자에 달아 같은 풍선 도움말이 뜬다.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub title: String,
 }
 
 fn no_join(v: &u8) -> bool {
@@ -259,6 +287,9 @@ pub struct Layers {
     /// 커서가 둘레와 달랐던 자리(`Hot`). 이 칸이 없던 옛 복사본이면 None: 그때는 `controls`의 자리로 커서와 반응을 어림한다.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub hot: Option<Vec<Hot>>,
+    /// 최상위 문서의 iframe 상자들(`FrameRect`). 옛 복사본에는 없다.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub frames: Vec<FrameRect>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -896,7 +927,7 @@ mod tests {
         let mut m = meta(id, "T1");
         m.url = format!("https://bank.example/{MARKER}");
         m.title = format!("title {MARKER}");
-        let layers = Layers { pins: Vec::new(), texts: vec![TextRect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, text: MARKER.into(), arrow: false, join: 0, nosel: false }], links: vec![], controls: vec![], hot: None };
+        let layers = Layers { pins: Vec::new(), texts: vec![TextRect { x: 0.0, y: 0.0, w: 1.0, h: 1.0, text: MARKER.into(), arrow: false, join: 0, nosel: false, sep: String::new(), title: String::new() }], links: vec![], controls: vec![], hot: None, frames: vec![] };
         let text = PageText { text: format!("body {MARKER}"), links: vec![AiLink { href: format!("https://x/{MARKER}"), text: MARKER.into() }] };
         s.save(m, &layers, &text, &[("t0".into(), format!("RIFF{MARKER}").into_bytes())]).unwrap();
     }

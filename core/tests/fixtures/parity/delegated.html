@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>delegated</title>
+<div id="root" style="margin:40px"><div class="b" data-p="star" data-action="star" style="cursor:pointer;padding:8px;width:160px;border:1px solid #ccc">Star</div>
+<div class="b" data-p="watch" data-action="watch" style="cursor:pointer;padding:8px;width:160px;border:1px solid #ccc;margin-top:10px"><span>Watch</span> <span>(12)</span></div></div>
+<script>
+window.S = { star: 0, watch: 0 };
+document.getElementById("root").addEventListener("click", (e) => { const t = e.target.closest("[data-action]"); if (t) S[t.dataset.action]++; });
+</script>

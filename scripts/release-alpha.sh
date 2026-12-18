@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds, notarizes and packages the public alpha: TabRipple-Desktop-0.1.2-alpha-arm64.dmg (macOS, Apple silicon).
+# Builds, notarizes and packages the public alpha: TabRipple-Desktop-0.1.3-alpha-arm64.dmg (macOS, Apple silicon).
 #
 # Usage: release-alpha.sh [--notary-profile <name>] [--out-dir <dir>] [--skip-build] [--skip-notarize] [--dry-run]
 #   --notary-profile <name>  notarytool keychain profile (or env TABRIPPLE_NOTARY_PROFILE). Create it once with
@@ -15,8 +15,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 DESKTOP="$(cd "$HERE/.." && pwd)"
-VERSION="0.1.2-alpha"
-SHORT_VERSION="0.1.2"
+VERSION="0.1.3-alpha"
+SHORT_VERSION="0.1.3"
 APP_NAME="TabRipple Desktop"
 BUNDLE_DIR_RAW="${TABRIPPLE_BUNDLE_DIR:-$DESKTOP/app/bundle}"
 case "$BUNDLE_DIR_RAW" in

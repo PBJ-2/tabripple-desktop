@@ -161,7 +161,8 @@ wrap_context_menu_handler! {
             _event_flags: EventFlags,
         ) -> ::std::os::raw::c_int {
             if command_id != TAB_COMMAND && command_id != SITE_COMMAND {
-                return 0;
+                // 동결 탭의 새로고침·다른 이름으로 저장·인쇄·소스 보기: 복사본이 아니라 되살린 진짜 페이지에 한다(`frozen_cmd::intercept`)
+                return browser.is_some_and(|b| crate::frozen_cmd::intercept(b, command_id)).into();
             }
             if let Some(target) = browser.and_then(|b| target_of(b)) {
                 toggle(target, command_id == SITE_COMMAND);

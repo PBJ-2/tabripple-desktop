@@ -323,7 +323,12 @@ impl Inner {
     /// 주소가 탭 표와 같은 대상만 고친다(이동 중의 엇갈린 값으로 주소를 되돌리지 않는다). 숨겨진 채 바뀐 제목은 라이브 앱 신호다.
     pub(crate) async fn refresh_titles(&self) {
         let Ok(r) = self.cdp.browser("Target.getTargets", json!({ "filter": [{ "type": "page" }] })).await else { return };
-        let infos = r.get("targetInfos").and_then(Value::as_array).cloned().unwrap_or_default();
+        self.apply_titles(r.get("targetInfos").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default()).await;
+    }
+
+    /// `refresh_titles`의 맞추기: 이미 읽은 대상 목록(`infos`, 페이지가 아닌 대상은 건너뛴다)으로 한다.
+    pub(crate) async fn apply_titles(&self, infos: &[Value]) {
+        let infos: Vec<&Value> = infos.iter().filter(|i| i["type"].as_str() == Some("page")).collect();
         let now = now_ms();
         let mut signals = Vec::new();
         {

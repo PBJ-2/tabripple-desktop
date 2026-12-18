@@ -1808,6 +1808,37 @@ impl Controller {
         Some(helper_untouched(elapsed, entries, &tab.url))
     }
 
+    /// 앱이 크롬의 "새 탭" 명령으로 만든 탭에 주소를 불러온 뒤(다른 앱이 보낸 링크, 메뉴 막대의 북마크·방문 기록) 부른다: 그 주소가 들어서면
+    /// 앞에 남은 새 탭 페이지 항목을 뒤로 가기 기록에서 지운다(`Page.resetNavigationHistory`: 지금 항목만 남긴다). 크롬은 이런 탭을 처음부터 그 주소로 만들어
+    /// 뒤로 갈 곳이 없다. 앞 항목이 새 탭 페이지·빈 페이지뿐일 때만 지우고, 그 사이 사용자가 다른 곳으로 갔으면(앞에 다른 주소가 있다) 건드리지 않는다.
+    /// 주소가 들어서기를 `NEW_TAB_HISTORY_PATIENCE`까지 기다린다. 기록을 지웠으면 true.
+    pub async fn forget_new_tab_page_history(&self, id: &str) -> bool {
+        let start = std::time::Instant::now();
+        while start.elapsed() < NEW_TAB_HISTORY_PATIENCE {
+            if let Ok(sess) = self.0.session_of(id) {
+                if let Ok(h) = self.0.cdp.page(&sess, "Page.getNavigationHistory", json!({})).await {
+                    match new_tab_page_history(&h) {
+                        NewTabHistory::Drop => {
+                            // 지우기 바로 앞에 다시 읽는다: 읽은 뒤 이동이 들어섰으면 그 항목까지 지우게 된다. 같은 모양(같은 주소가 마지막 항목)일 때만 지운다
+                            let again = self.0.cdp.page(&sess, "Page.getNavigationHistory", json!({})).await;
+                            if !again.as_ref().is_ok_and(|a| new_tab_page_history(a) == NewTabHistory::Drop && current_history_url(a) == current_history_url(&h)) {
+                                crate::trace::log(format!("new tab history: the history of {id} changed before it was dropped: left alone"));
+                                return false;
+                            }
+                            let dropped = self.0.cdp.page(&sess, "Page.resetNavigationHistory", json!({})).await.is_ok();
+                            crate::trace::log(format!("new tab history: {} the new tab page entry of {id}", if dropped { "dropped" } else { "could not drop" }));
+                            return dropped;
+                        }
+                        NewTabHistory::Keep => return false,
+                        NewTabHistory::Wait => {}
+                    }
+                }
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+        }
+        false
+    }
+
     /// 기본 프로필의 탭이 하나라도 있는가(문맥을 아직 모르는 탭은 세지 않는다).
     fn has_regular_tab(&self) -> bool {
         self.list_tabs().iter().any(|t| !self.is_private_tab(&t.id))
@@ -2574,6 +2605,35 @@ impl Drop for FreezeClaim<'_> {
 /// (주소창에 적는 중인지는 알 수 없다). 되살리기는 보통 1초 안에 끝난다.
 const HELPER_GRACE: std::time::Duration = std::time::Duration::from_secs(4);
 
+/// 새 탭 페이지로 만든 탭에 불러온 주소가 들어서기를 기다리는 시간(`Controller::forget_new_tab_page_history`). 느린 사이트도 이 안에 첫 응답이 온다.
+const NEW_TAB_HISTORY_PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// 새 탭 페이지로 만든 탭의 뒤로 가기 기록(`Page.getNavigationHistory`의 답)을 보고 정한다.
+#[derive(Debug, PartialEq, Eq)]
+enum NewTabHistory {
+    /// 불러온 주소가 마지막 항목으로 들어섰고 앞 항목은 새 탭 페이지·빈 페이지뿐이다: 앞 항목을 지운다.
+    Drop,
+    /// 아직 새 탭 페이지다(주소를 불러오는 중): 다시 본다.
+    Wait,
+    /// 지울 것이 없거나(주소가 새 탭 페이지 없이 바로 들어섰다) 사용자가 다른 곳을 거쳤다: 그대로 둔다.
+    Keep,
+}
+
+/// 뒤로 가기 기록(`Page.getNavigationHistory`의 답)에서 지금 항목의 주소.
+fn current_history_url(h: &Value) -> Option<&str> {
+    let i = h.get("currentIndex").and_then(Value::as_u64)? as usize;
+    h.get("entries")?.as_array()?.get(i)?.get("url")?.as_str()
+}
+
+fn new_tab_page_history(h: &Value) -> NewTabHistory {
+    let urls: Vec<&str> = h.get("entries").and_then(Value::as_array).map(|e| e.iter().map(|x| x.get("url").and_then(Value::as_str).unwrap_or("")).collect()).unwrap_or_default();
+    let Some(current) = h.get("currentIndex").and_then(Value::as_u64).map(|i| i as usize).filter(|i| *i < urls.len()) else { return NewTabHistory::Wait };
+    if crate::session::is_pristine(urls[current]) {
+        return if urls.len() == 1 { NewTabHistory::Wait } else { NewTabHistory::Keep };
+    }
+    if current > 0 && current + 1 == urls.len() && urls[..current].iter().all(|u| crate::session::is_pristine(u)) { NewTabHistory::Drop } else { NewTabHistory::Keep }
+}
+
 /// 도우미 탭이 연 그대로인가: 되살리기가 곧 끝났고(`HELPER_GRACE`), 기록이 한 항목뿐이며(`entries`: 읽지 못했으면 None), 지금 주소가 새 탭 페이지다.
 /// 하나라도 아니거나 모르면 사용자가 쓰기 시작한 것으로 보고 닫지 않는다(사용자가 하던 일을 닫는 것보다 빈 창이 남는 쪽이 낫다).
 fn helper_untouched(elapsed: std::time::Duration, entries: Option<usize>, url: &str) -> bool {
@@ -2584,6 +2644,22 @@ fn helper_untouched(elapsed: std::time::Duration, entries: Option<usize>, url: &
 mod tests {
     use super::*;
     use std::time::Duration;
+
+    /// 새 탭 명령으로 만든 탭에 불러온 주소가 들어서면 앞의 새 탭 페이지 항목만 지운다. 아직 새 탭 페이지면 기다리고, 새 탭 페이지가 기록에 들지 않았거나
+    /// 사용자가 다른 주소를 거쳤거나 뒤로 돌아갔으면 건드리지 않는다.
+    #[test]
+    fn only_a_new_tab_page_left_behind_the_opened_address_is_dropped() {
+        let h = |current: u64, urls: &[&str]| json!({ "currentIndex": current, "entries": urls.iter().enumerate().map(|(i, u)| json!({ "id": i, "url": u })).collect::<Vec<_>>() });
+        let ntp = "chrome://newtab/";
+        assert_eq!(new_tab_page_history(&h(1, &[ntp, "https://a.test/"])), NewTabHistory::Drop);
+        assert_eq!(new_tab_page_history(&h(2, &["about:blank", ntp, "https://a.test/"])), NewTabHistory::Drop);
+        assert_eq!(new_tab_page_history(&h(0, &[ntp])), NewTabHistory::Wait, "still loading");
+        assert_eq!(new_tab_page_history(&json!({})), NewTabHistory::Wait, "no answer yet");
+        assert_eq!(new_tab_page_history(&h(0, &["https://a.test/"])), NewTabHistory::Keep, "the address replaced the new tab page before it committed");
+        assert_eq!(new_tab_page_history(&h(2, &[ntp, "https://typed.test/", "https://a.test/"])), NewTabHistory::Keep, "the user went somewhere first");
+        assert_eq!(new_tab_page_history(&h(0, &[ntp, "https://a.test/"])), NewTabHistory::Keep, "the user went back to the new tab page");
+        assert_eq!(new_tab_page_history(&h(1, &[ntp, "https://a.test/", "https://b.test/"])), NewTabHistory::Keep, "there is forward history");
+    }
 
     /// 되살리려고 연 도우미 창은 연 그대로인 새 탭 페이지일 때만 닫는다. 이동했거나, 기록이 늘었거나, 기록을 읽지 못했거나, 되살리기가 오래 걸렸으면 남긴다.
     #[test]

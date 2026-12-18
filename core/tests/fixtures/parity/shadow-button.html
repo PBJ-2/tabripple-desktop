@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>shadow-button</title>
+<x-like style="display:block;margin:40px"></x-like>
+<script>
+window.S = { likes: 0 };
+customElements.define("x-like", class extends HTMLElement {
+  constructor() {
+    super();
+    const r = this.attachShadow({ mode: "open" });
+    r.innerHTML = `<button data-p="like" style="font:20px sans-serif;padding:6px 14px">Like</button>`;
+    r.querySelector("button").addEventListener("click", () => S.likes++);
+  }
+});
+</script>

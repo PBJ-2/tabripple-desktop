@@ -11,7 +11,8 @@ use std::sync::Arc;
 pub trait PageServer: Send + Sync {
     /// 동결 주소의 접두사(`/`로 끝난다).
     fn base(&self) -> &str;
-    /// 탭 세션에 붙을 때 한 번. CDP로 가로채는 구현만 일한다.
+    /// 탭 세션에 붙을 때 한 번. CDP로 가로채는 구현만 일한다. 명령은 부르는 즉시 보내고 돌려준 일은 답만 기다린다:
+    /// 멈춰 선 채 붙은 페이지는 그 답을 기다리지 않고 출발한다(`events::prepare`).
     fn attach<'a>(&'a self, cdp: &'a Cdp, session: &'a str) -> BoxFuture<'a, Result<()>>;
     /// `Fetch.*` 이벤트가 지나간다. 자기 몫만 처리한다.
     fn handle<'a>(&'a self, cdp: &'a Cdp, ev: &'a Event) -> BoxFuture<'a, ()>;
@@ -67,10 +68,11 @@ impl PageServer for FetchServer {
     }
 
     fn attach<'a>(&'a self, cdp: &'a Cdp, session: &'a str) -> BoxFuture<'a, Result<()>> {
+        // 기본 호스트와 확대 단계마다의 호스트(`frozen_url::zoom_base`)
+        let patterns: Vec<Value> = crate::frozen_url::all_bases(self.site.base()).iter().map(|b| json!({ "urlPattern": format!("{b}*") })).collect();
+        let reply = cdp.page_now(session, "Fetch.enable", json!({ "patterns": patterns }));
         Box::pin(async move {
-            // 기본 호스트와 확대 단계마다의 호스트(`frozen_url::zoom_base`)
-            let patterns: Vec<Value> = crate::frozen_url::all_bases(self.site.base()).iter().map(|b| json!({ "urlPattern": format!("{b}*") })).collect();
-            cdp.page(session, "Fetch.enable", json!({ "patterns": patterns })).await?;
+            reply.await?;
             Ok(())
         })
     }

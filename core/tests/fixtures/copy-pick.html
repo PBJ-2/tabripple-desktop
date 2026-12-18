@@ -8,6 +8,9 @@
      `?lay=title`이면 되살린 문서에서 제목과 "Remove"가 자리를 바꾸고, `?lay=corner`이면 "Remove"가 카드의 오른쪽 아래 빈 곳으로 간다.
      파일 고르기 칸 아래에 항목 여섯에 네 줄을 보이는 목록 상자(`#lb2`, 고른 것 `picked2`)가 있다: `?ord=1`이면 되살린 문서에서 항목 차례가 바뀌어
      셋째 줄에 있던 Charlie가 상자 밖(여섯째)으로 밀리고 그 줄에 Foxtrot이 온다.
+     (left 600, top 520)에 번호가 이름에 든 단추 셋 "Seat (13)"·"Seat (14)"·"Seat (15)"(`.seat`, 누른 수 `seat`)가 있다: `?seat=1`이면 되살린 문서에서 둘째가 "Seat (41)"이 된다
+     (알림 수가 아니라 다른 좌석이다: 같은 이름 틀의 단추가 여럿이다).
+     (left 600, top 620)에 이름에 해가 든 단추 둘 "Inbox 2025 (3)"·"Inbox 2026 (8)"(`.ib`, 누른 수 `ib`)가 있다: `?ib=1`이면 되살린 문서에서 첫째가 "Inbox 2025 (4)"가 된다(알림 수만 바뀐다).
      오른쪽 위에 폭 300px의 "Settings" 단추(`#st`, 이름은 왼쪽에 붙은 블록 상자라 오른쪽은 글자 없는 빈 곳)와 아이콘(svg)과 "Share"를 단 단추(`#ic`)가 있다 -->
 <style>
 body{margin:0;font:16px sans-serif}
@@ -20,6 +23,10 @@ body{margin:0;font:16px sans-serif}
 #fi{position:absolute;left:40px;top:360px;width:250px;height:30px}
 #sv{position:fixed;left:400px;top:200px;width:120px;height:36px;font:16px sans-serif}
 #nt{position:absolute;left:600px;top:200px;width:200px;height:36px;font:16px sans-serif}
+#seats{position:absolute;left:600px;top:520px}
+#seats button{width:100px;height:36px;font:16px sans-serif}
+#inbox{position:absolute;left:600px;top:620px}
+#inbox button{width:150px;height:36px;font:16px sans-serif}
 #lql{position:absolute;left:600px;top:300px;font:20px sans-serif}
 #lq{position:absolute;left:660px;top:295px;width:200px;height:30px;box-sizing:border-box;font:16px sans-serif}
 #rc{position:absolute;left:600px;top:400px;width:300px;height:100px;background:#efe;cursor:pointer}
@@ -43,12 +50,24 @@ body{margin:0;font:16px sans-serif}
 <label id="lql" for="lq">Find</label><input id="lq" type="text" autocomplete="off">
 <div id="rc" role="button" aria-label="Trip to Seoul"><span class="ttl a1">Seoul trip</span><span class="rm a2">Remove</span></div>
 <button id="nt" type="button">Notifications (3)</button>
+<div id="seats"><button class="seat" type="button">Seat (13)</button><button class="seat" type="button">Seat (14)</button><button class="seat" type="button">Seat (15)</button></div>
+<div id="inbox"><button class="ib" type="button">Inbox 2025 (3)</button><button class="ib" type="button">Inbox 2026 (8)</button></div>
 <button id="st" type="button"><span>Settings</span></button>
 <button id="ic" type="button"><svg width="20" height="20" viewBox="0 0 20 20"><path d="M2 2h16v16H2z" fill="#36c"/></svg><span>Share</span></button>
 <script>
 window.R = { card: 0, buy: 0, fav: 0, change: 0, picked: '', sv: 0, lq: 0, rc: 0, rm: 0, st: 0, ic: 0 };
 document.getElementById('st').addEventListener('click', () => R.st++);
-R.nt = 0;
+R.nt = 0; R.seat = 0; R.ib = 0;
+for (const b of document.querySelectorAll('.ib')) b.addEventListener('click', () => R.ib++);
+if (/[?&]ib=1/.test(location.search)) {
+  if (sessionStorage.getItem('ibseen')) document.querySelectorAll('.ib')[0].textContent = 'Inbox 2025 (4)';
+  sessionStorage.setItem('ibseen', '1');
+}
+for (const b of document.querySelectorAll('.seat')) b.addEventListener('click', () => R.seat++);
+if (/[?&]seat=1/.test(location.search)) {
+  if (sessionStorage.getItem('seatseen')) document.querySelectorAll('.seat')[1].textContent = 'Seat (41)';
+  sessionStorage.setItem('seatseen', '1');
+}
 document.getElementById('nt').addEventListener('click', () => R.nt++);
 if (/[?&]nt=1/.test(location.search)) {
   if (sessionStorage.getItem('ntseen')) document.getElementById('nt').textContent = 'Notifications (4)';

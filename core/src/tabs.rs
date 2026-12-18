@@ -2,7 +2,7 @@
 use std::collections::{HashMap, HashSet};
 
 /// 개발자 도구 화면의 주소인가.
-fn is_devtools_url(url: &str) -> bool {
+pub(crate) fn is_devtools_url(url: &str) -> bool {
     url.starts_with("devtools://")
 }
 

@@ -15,7 +15,8 @@
 //!   입력기 조합, 비밀 칸에 친 글자, 칸을 누르지 않고 친 키 …) 그 뒤의 눌림은 하나도 하지 않는다: 그 눌림은 도착하지 않은 입력을
 //!   딛고 한 것이다(`decide`의 `typing_lost`). 되살리기만 한다.
 //! - 비밀번호·카드·인증번호 칸에는 글자를 절대 옮기지 않는다.
-//! - 글자는 되살린 칸을 알아본 그 자리에서 한 번에 확인하고(`TYPE_INTO`: 살아 있는 칸이 지금 초점을 갖고 비어 있고 비밀 칸이 아니고 종류가 같다) 넣는다.
+//! - 글자는 되살린 칸을 알아본 그 자리에서 한 번에 확인하고(`TYPE_INTO`: 살아 있는 칸이 지금 초점을 갖고, 값이 복사본에서 그 칸을 누를 때의 값과 같고,
+//!   비밀 칸이 아니고 종류가 같다) 누른 자리의 커서부터 친 차례대로 넣고 지운다. 엔터는 그 뒤에 진짜 키로 한 번 누른다.
 use serde::{Deserialize, Serialize};
 
 /// 비밀 칸으로 보는 이름·id·안내 글(동결 때 읽기와 글자를 넣기 직전 확인이 같은 식을 쓴다).
@@ -418,6 +419,10 @@ pub struct Control {
     pub bt: Option<String>,
     /// 동결 때 값이 비어 있었다.
     pub empty: bool,
+    /// 동결 때 글자 칸(비밀 칸이 아니다)의 값(1000자까지, 더 길면 None). 복사본에서 그 칸에 친 글자는 되살린 칸의 값이 이것과 같을 때만 넣는다
+    /// (페이지가 그 사이 값을 바꾸지 않았다: 사용자가 본 글 위에서 친 것이다). 이 칸이 없던 예전 복사본은 비어 있던 칸(`empty`)에만 넣는다.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub val: Option<String>,
     /// 같은 종류·이름의 것이 이 화면에 또 있다(목록의 같은 단추들): 구조 경로와 자리만으로는 어느 것인지 알 수 없다.
     pub rep: bool,
     /// 이것이 놓인 줄의 키 속성(`data-id` · 줄 id …)과 글자. 둘 다 비면 줄을 알 수 없다.
@@ -694,44 +699,84 @@ pub fn followable(c: &Control) -> bool {
     c.k == Kind::Link && c.plain && (c.href.starts_with("http://") || c.href.starts_with("https://"))
 }
 
-/// 복사본 위에서 친 글자를 모아 두는 곳. 보통 글자와 지우기만 받고, 그 밖의 키(엔터·탭·붙여넣기·입력기 조합)가 섞이면 통째로 버린다
-/// (엔터는 양식을 전송하고 탭은 다른 칸으로 옮기므로, 앞뒤 글자가 어느 칸에 들어갔는지 알 수 없다). 이동 키와 편집이 아닌 단축키(복사·전체 선택)는
-/// 칸의 내용을 바꾸지 않으니 그것만으로는 버리지 않고, 그 뒤에 글자나 지우기가 오면 버린다(커서가 옮겨졌을 수 있다).
+/// 복사본 위에서 친 글자를 모아 두는 곳. 글자·지우기(Backspace·Delete)를 차례대로 모으고(되살린 칸에서 누른 자리의 커서부터 그대로 고친다:
+/// `TYPE_INTO`), 엔터는 그 뒤에 진짜 키로 한 번 누른다(양식 전송). 엔터 뒤에 친 키는 모으지 않는다(`Cover::key_at`이 옮기지 못한 입력으로 적는다).
+/// 그 밖의 키(탭·붙여넣기·Esc·입력기 밖의 조합)가 섞이면 통째로 버린다(탭은 다른 칸으로 옮기므로 앞뒤 글자가 어느 칸에 들어갔는지 알 수 없다).
+/// 이동 키와 편집이 아닌 단축키(복사·전체 선택)는 칸의 내용을 바꾸지 않으니 그것만으로는 버리지 않고, 그 뒤에 글자·지우기·엔터가 오면 버린다(커서가 옮겨졌을 수 있다).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TypeBuf {
-    text: String,
+    ops: Vec<Edit>,
     tainted: bool,
     /// 칸의 내용은 바꾸지 않았지만 커서나 고른 범위가 옮겨졌을 수 있다(이동 키, 전체 선택·복사 같은 단축키):
-    /// 그 뒤에 친 글자·지우기는 쌓인 글자의 끝에 들어간다고 볼 수 없다.
+    /// 그 뒤에 친 글자·지우기는 어디에 들어갈지 알 수 없다.
     moved: bool,
     /// 키 이벤트로 온 ASCII 밖의 글자가 있다(입력기 없이 받은 한글 낱자 …): 옮기지 않는다.
     raw: bool,
-    /// 입력기가 아직 조합하는 글(마지막 `compositionupdate`). 확정되면 `text`에 붙는다(`commit`).
+    /// 입력기가 아직 조합하는 글(마지막 `compositionupdate`). 확정되면 글자로 붙는다(`commit`).
     comp: String,
+    /// 글자 뒤에 엔터를 쳤다: 글자를 넣은 뒤 진짜 엔터 키를 한 번 누른다.
+    enter: bool,
+    /// 그 엔터를 윗글쇠와 함께 쳤다(채팅 입력창에서 줄바꿈): 엔터를 누를 때 윗글쇠도 함께 보낸다.
+    enter_shift: bool,
+}
+
+/// 칸에 한 편집 하나.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Edit {
+    Char(char),
+    Back,
+    Del,
+}
+
+impl Edit {
+    /// `TYPE_INTO`에 넘기는 꼴: 글자는 그 글자, 지우기는 `Backspace`·`Delete`.
+    pub fn js(self) -> String {
+        match self {
+            Edit::Char(c) => c.to_string(),
+            Edit::Back => "Backspace".into(),
+            Edit::Del => "Delete".into(),
+        }
+    }
 }
 
 /// 옮길 글자의 최대 길이.
 pub const MAX_TYPED: usize = 200;
 
 impl TypeBuf {
+    fn chars(&self) -> usize {
+        self.ops.len()
+    }
+
+    /// `push_key`와 같되 윗글쇠가 눌린 채 친 엔터는 그렇게 적어 둔다(`enter_shift`).
+    pub fn push_key_shifted(&mut self, key: &str, shift: bool) {
+        let was = self.enter;
+        self.push_key(key);
+        if key == "Enter" && !was && self.enter {
+            self.enter_shift = shift;
+        }
+    }
+
     pub fn push_key(&mut self, key: &str) {
+        if self.enter {
+            return;
+        }
         let mut chars = key.chars();
         match (chars.next(), chars.next()) {
             (Some(c), None) => {
-                if self.moved || self.text.chars().count() >= MAX_TYPED {
+                if self.moved || self.chars() >= MAX_TYPED {
                     self.tainted = true;
                 } else {
                     self.raw |= !(' '..='~').contains(&c);
-                    self.text.push(c);
+                    self.ops.push(Edit::Char(c));
                 }
             }
             _ => match key {
-                "Backspace" => {
-                    if self.moved || self.text.pop().is_none() {
-                        // 칸에 원래 있던 글자를 지우려는 것일 수 있다: 비어 있는 칸에만 옮기는 규칙과 맞지 않는다
-                        self.tainted = true;
-                    }
-                }
+                // 지우기와 엔터는 커서가 옮겨지지 않은 동안만 어디에 하는지 안다
+                "Backspace" | "Delete" if self.moved || self.chars() >= MAX_TYPED => self.tainted = true,
+                "Enter" if self.moved => self.tainted = true,
+                "Backspace" => self.ops.push(Edit::Back),
+                "Delete" => self.ops.push(Edit::Del),
+                "Enter" => self.enter = true,
                 // 윗글쇠·Caps Lock 같은 수정 키만 눌린 것은 글자가 아니다
                 k if !Self::types(k) => {}
                 // 이동 키·단축키(복사·전체 선택 …)는 칸의 내용을 바꾸지 않는다. 다만 그 뒤의 글자가 어디에 들어갈지는 알 수 없다
@@ -751,18 +796,21 @@ impl TypeBuf {
     /// 커서가 옮겨진 뒤이거나 너무 길면 버린다(`push_key`와 같다). 줄바꿈 같은 제어 글자가 든 글은 옮기지 않는다.
     pub fn commit(&mut self, s: &str) {
         self.comp.clear();
-        if s.is_empty() {
+        if s.is_empty() || self.enter {
             return;
         }
-        if self.moved || self.text.chars().count() + s.chars().count() > MAX_TYPED || s.chars().any(char::is_control) {
+        if self.moved || self.chars() + s.chars().count() > MAX_TYPED || s.chars().any(char::is_control) {
             self.tainted = true;
         } else {
-            self.text.push_str(s);
+            self.ops.extend(s.chars().map(Edit::Char));
         }
     }
 
     /// 입력기가 조합하는 글(`compositionupdate`). 그 앞의 조합 글을 바꾼다. 커서가 옮겨진 뒤의 조합은 어디에 들어갈지 모른다.
     pub fn compose(&mut self, s: &str) {
+        if self.enter {
+            return;
+        }
         if self.moved && !s.is_empty() {
             self.tainted = true;
         }
@@ -776,12 +824,22 @@ impl TypeBuf {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.text.is_empty() && self.comp.is_empty()
+        self.ops.is_empty() && self.comp.is_empty() && !self.enter
     }
 
-    /// 칸에 무언가 했다: 글자가 쌓였거나(조합 중인 글 포함), 옮길 수 없는 키(엔터·탭·지우기 …)가 섞였다.
+    /// 칸에 무언가 했다: 글자·지우기·엔터가 쌓였거나(조합 중인 글 포함), 옮길 수 없는 키(탭 …)가 섞였다.
     pub fn touched(&self) -> bool {
         !self.is_empty() || self.tainted
+    }
+
+    /// 엔터를 쳤다(그 뒤의 키는 모으지 않는다).
+    pub fn entered(&self) -> bool {
+        self.enter
+    }
+
+    /// 그 엔터를 윗글쇠와 함께 쳤다.
+    pub fn enter_shift(&self) -> bool {
+        self.enter_shift
     }
 
     /// 이 키가 칸의 내용을 바꿀 수 있는가(윗글쇠·Caps Lock 같은 수정 키만 눌린 것이 아니다).
@@ -789,20 +847,28 @@ impl TypeBuf {
         !matches!(key, "Shift" | "CapsLock" | "Control" | "Alt" | "Meta")
     }
 
-    /// 옮겨도 되는 글자: 확정한 글 뒤에 조합 중인 글을 붙인 것. 키 이벤트로 온 글자는 인쇄 가능한 ASCII만 받는다(입력기 없이 받은 한글 낱자는
+    /// 옮겨도 되는 편집: 확정한 글자·지우기 뒤에 조합 중인 글을 붙인 것. 키 이벤트로 온 글자는 인쇄 가능한 ASCII만 받는다(입력기 없이 받은 한글 낱자는
     /// 키 이벤트로 옮길 수 없어 틀린 글이 된다). ASCII 밖의 글은 입력기가 만든 것(`commit`·`compose`)만 받는다. 아니면 None.
+    pub fn edits_to_carry(&self) -> Option<Vec<Edit>> {
+        let mut all = self.ops.clone();
+        all.extend(self.comp.chars().map(Edit::Char));
+        (!self.tainted && !self.raw && !self.is_empty()).then_some(all)
+    }
+
+    /// 넣을 글자(지우기가 없을 때 그 글자를 이은 것). 시험·로그용.
     pub fn text(&self) -> Option<String> {
-        let all = format!("{}{}", self.text, self.comp);
-        (!self.tainted && !self.raw && !all.is_empty()).then_some(all)
+        self.edits_to_carry()?.into_iter().map(|e| if let Edit::Char(c) = e { Some(c) } else { None }).collect()
     }
 
     /// 쌓인 글자를 메모리에서 지운다.
     pub fn clear(&mut self) {
-        self.text.clear();
+        self.ops.clear();
         self.comp.clear();
         self.tainted = false;
         self.moved = false;
         self.raw = false;
+        self.enter = false;
+        self.enter_shift = false;
     }
 }
 
@@ -818,9 +884,14 @@ pub fn summary_from_copy(d: &Control) -> Option<Control> {
     Some(Control { k: Kind::Button, x: d.x, y: d.y, w: d.w.max(0.0), h: d.h.max(0.0), tag: "summary".into(), name, id: d.id.clone(), path: d.path.clone(), rep: d.rep, ..Control::default() })
 }
 
-/// 이 칸에 글자를 옮겨도 되는가: 비밀 칸이 아니고 글자 칸이며, 되살린 칸이 비어 있다.
-pub fn may_type_into(rec: &Control, live_empty: bool) -> bool {
-    rec.k == Kind::Text && !rec.sens && live_empty && !matches!(rec.itype.as_str(), "password" | "file" | "hidden" | "checkbox" | "radio")
+/// 이 칸에 글자를 옮겨도 되는가: 비밀 칸이 아닌 글자 칸이다. 넣을 곳에서는 되살린 칸의 값이 복사본에서 본 값(`typed_over`)과 같은지 본다(`TYPE_INTO`).
+pub fn may_type_into(rec: &Control) -> bool {
+    rec.k == Kind::Text && !rec.sens && !matches!(rec.itype.as_str(), "password" | "file" | "hidden" | "checkbox" | "radio")
+}
+
+/// 복사본에서 그 칸을 눌렀을 때 그 칸에 있던 값(사용자가 그 위에 친 글): 동결 때 적은 값, 그것이 없던 예전 복사본이면 비어 있던 칸만 빈 글. 모르면 None(넣지 않는다).
+pub fn typed_over(rec: &Control) -> Option<String> {
+    rec.val.clone().or_else(|| rec.empty.then(String::new))
 }
 
 // ---- 페이지 쪽 읽기(격리 세계) ----
@@ -960,7 +1031,8 @@ pub const CAPTURE_CONTROLS: &str = concat!(
     const fname = norm(el.getAttribute('name') || '').slice(0, 60);
     const ac = (el.getAttribute('autocomplete') || '').toLowerCase();
     // 글자를 넣는 길과 같은 판정(`sensField`). 글자 칸이 아닌 것은 자동완성이 비밀 값일 때만
-    const sens = k === 'text' ? sensField(el) : SENS_AC.test(ac);
+    // 한 번이라도 비밀번호 칸이었던 칸(보기 단추가 `type`을 `text`로 바꾼 것)도 비밀 칸이다: 추적기가 적은 `__trPw`
+    const sens = k === 'text' ? sensField(el) || !!(globalThis.__trPw && globalThis.__trPw.has(el)) : SENS_AC.test(ac);
     const submit = (tag === 'button' && (el.type === 'submit' || !el.getAttribute('type')) && !!el.form) || (tag === 'input' && (type === 'submit' || type === 'image'));
     let plain = false;
     if (k === 'link') {
@@ -974,6 +1046,7 @@ pub const CAPTURE_CONTROLS: &str = concat!(
       k, x: Math.round((r.left + sx) * 10) / 10, y: Math.round(top * 10) / 10, w: Math.round(r.width * 10) / 10, h: Math.round(r.height * 10) / 10,
       tag, name, id: stableId(el), fname, path: path(el), href: href.slice(0, 1000), itype: type, role, plain, sens: !!sens,
       submit, bt: btOf(el), empty: k === 'text' ? (('value' in el ? el.value : el.textContent) || '') === '' : false, inview,
+      val: k === 'text' && !sens ? (((v) => (v.length <= 1000 ? v : undefined))(String(('value' in el ? el.value : el.textContent) || ''))) : undefined,
       ac: ac.slice(0, 60), im: (el.getAttribute('inputmode') || '').toLowerCase().slice(0, 20), cur, st: stOf(el), lo: listRows(el, r), _el: el, _ord: ord,
     });
     if (out.length >= 2000) break;
@@ -1005,6 +1078,35 @@ pub const CAPTURE_CONTROLS: &str = concat!(
 })"#
 );
 
+/// 알림 수만 바뀐 이름을 견주는 코드(같은 요소라는 것이 이미 서 있을 때만 쓴다: 같은 구조 경로·자리). 숫자를 모두 빼지 않는다
+/// ("Delete 12 items"와 "Delete 2 items", "Seat 14"와 "Seat 41"은 다른 이름이다): 괄호 안의 수 "(3)"와, 이름 끝의 배지 요소(글이 수뿐이고
+/// 배지처럼 보이는 자식: 이름에 badge·count·unread …, 또는 둥근 바탕)만 수로 본다. 수를 뺀 나머지에 글자가 있어야 한다.
+/// `countKey(s)`: 괄호 안의 수를 뺀 이름. `sameButCount(el, live, rec)`: `el`의 지금 이름 `live`와 동결 때 이름 `rec`가 그 수만 다르면 수를 뺀 이름(아니면 빈 글).
+macro_rules! count_js {
+    () => {
+        r#"
+  const countKey = (s) => String(s || '').replace(/\s*\(\d{1,4}\+?\)/g, '').replace(/\s+/g, ' ').trim();
+  const sameButCount = (el, live, rec) => {
+    const letters = (s) => /\p{L}/u.test(s);
+    const a = countKey(live), b = countKey(rec);
+    if (a === b && letters(a) && (a !== live || b !== rec)) return a;
+    const badge = (c) => {
+      const cls = typeof c.className === 'string' ? c.className : '';
+      if (/badge|count|notif|unread/i.test(cls + ' ' + c.id)) return true;
+      const cs = getComputedStyle(c);
+      return !/^(transparent|rgba\(0, 0, 0, 0\))$/.test(cs.backgroundColor) && parseFloat(cs.borderTopLeftRadius) > 0;
+    };
+    for (const c of el.querySelectorAll('*')) {
+      const t = (c.textContent || '').trim();
+      if (!/^\d{1,4}\+?$/.test(t) || !live.endsWith(t) || !badge(c)) continue;
+      const base = live.slice(0, -t.length).trim();
+      if (letters(base) && (rec === base || (rec.startsWith(base) && /^ ?\d{1,4}\+?$/.test(rec.slice(base.length))))) return base;
+    }
+    return '';
+  };"#
+    };
+}
+
 /// 되살린 문서에서 `rec`(동결 때 읽은 것)와 닮은 후보를 찾아 특징을 돌려준다. 가장 닮은 셋까지. 맨 앞 후보를 `globalThis.__trPick`에 붙들어 둔다(다음 단계가 같은 요소를 쓴다).
 /// 인자: `rec`(Control 모양). 돌려주는 값: `{ cands: [Feat…], n }`(점수는 여기서 가늠하지 않고 `decide`가 낸다. 순서만 거친 점수로 추린다).
 pub const FIND_CONTROL: &str = concat!(
@@ -1015,6 +1117,7 @@ pub const FIND_CONTROL: &str = concat!(
     deep_js!(),
     path_js!(),
     pointer_js!(),
+    count_js!(),
     r#"
   const norm = (s) => String(s || '').replace(/\s+/g, ' ').trim().slice(0, 80);
   // `other`의 `input`: 파일·색·범위 칸처럼 글자·체크 칸이 아닌 입력 칸(동결 때 `other`로 적었다)
@@ -1046,6 +1149,17 @@ pub const FIND_CONTROL: &str = concat!(
   const sy = scrollY, sx = scrollX;
   const rc = { x: rec.x + rec.w / 2, y: rec.y + rec.h / 2 };
   const feats = [];
+  // 이름에서 알림 수만 뺀 것(`sameButCount`와 같은 규칙: 괄호 안의 수와 배지 요소의 수): 이름에 든 다른 수("Inbox 2025")는 남는다
+  const bare = (e) => { const n = nameOf(e, rec.k); return sameButCount(e, n, n) || countKey(n); };
+  let sameRole = null;
+  const onlyOne = (b) => {
+    if (!sameRole) sameRole = roots.flatMap((r) => [...r.querySelectorAll(sel)]).filter((e) => {
+      if (e.tagName.toLowerCase() !== rec.tag && (e.getAttribute('role') || '') !== rec.role) return false;
+      const r = e.getBoundingClientRect(), cs = getComputedStyle(e);
+      return r.width >= 4 && r.height >= 4 && cs.visibility !== 'hidden' && cs.display !== 'none';
+    }).map(bare);
+    return sameRole.filter((n) => n === b).length === 1;
+  };
   const hasRow = !!(rec.rkey || rec.rtext), t0 = performance.now();
   // 그림자 루트 안에서 적은 것(경로에 ` >>> `)은 열린 그림자 루트 안까지 찾는다. 손가락 커서로만 적은 것(`cur`)은 같은 태그의 손가락 커서 상자에서 찾는다
   const roots = [document];
@@ -1081,6 +1195,12 @@ pub const FIND_CONTROL: &str = concat!(
         : btOf(el) === rec.bt,
       stc: rec.st != null && stOf(el) !== rec.st,
     };
+    // 같은 자리·구조 경로의 같은 요소인데 이름이 알림 수만 다르다("Inbox (3)" → "(4)"): 같은 이름이다(`count_js!`)
+    // 다만 수를 뺀 이름이 이 페이지의 같은 종류 컨트롤 가운데 하나뿐일 때만이다: 좌석 고르기·번호 목록의 "Seat 14" → "Seat 41"은 알림 수가 아니라 다른 항목이다
+    if (f.name !== 2 && rec.name && nm && f.pathm && f.dist <= 24) {
+      const bs = sameButCount(el, nm, rec.name);
+      if (bs && onlyOne(bs)) f.name = 2;
+    }
     let sigr = '';
     if (hasRow && performance.now() - t0 < 300) {
       const row = rowOf(el);
@@ -1117,6 +1237,7 @@ pub const PREPARE_CLICK: &str = concat!(
     hit_js!(),
     glyph_js!(),
     opt_key_js!(),
+    count_js!(),
     r#"
   const el = (globalThis.__trPicks || [])[i];
   globalThis.__trAt = null;
@@ -1145,18 +1266,18 @@ pub const PREPARE_CLICK: &str = concat!(
       else if (t.closest('input,textarea,select')) ok = !name;
       // 글자 없는 자리를 눌렀던 것은 지금도 그 자리에 글자가 없고, 그 자리의 맨 안쪽 요소가 그 컨트롤 자신이거나 글이 없는 것일 때만 누른다
       // (글자 사이·여백을 눌러도 그 요소의 글이 있으면 그것이 무엇인지 모른다: 넓은 "Settings" 단추의 이름 블록 오른쪽도 누르지 않는다)
-      else { const at = textAt(el, x, y).map((s) => hitFlat(s).slice(0, 200).toLowerCase()); ok = name ? at.includes(name) : !at.length && (t === el || !hitFlat(t.innerText)); }
+      // (그 컨트롤은 이미 같은 것으로 골랐다: 그 안의 글은 괄호 안의 알림 수를 빼고 견준다, `countKey`)
+      else { const at = textAt(el, x, y).map((s) => countKey(hitFlat(s).slice(0, 200).toLowerCase())); ok = name ? at.includes(countKey(name)) : !at.length && (t === el || !hitFlat(t.innerText)); }
     }
     if (!ok && !h.text && h.own) globalThis.__trAt = el;
     else if (!ok) return { why: 'what the user clicked is not at that point any more' };
   }
   if (holds(el, t) && globalThis.__trAt !== el && otherAt(t, el)) return { why: 'another control at the point' };
-  const value = ('value' in el) ? String(el.value) : (el.isContentEditable ? el.textContent : '');
   // 누를 요소를 붙들어 둔다: 글자는 목록의 순번이 아니라 이 요소에 넣는다(`TYPE_INTO`). 그 문서 상자와 글자 칸 종류는 초점을 받으며 바뀌어 끼운 칸을 알아볼 때 쓴다(`follow_js!`)
   globalThis.__trTarget = el;
   globalThis.__trTargetRect = { x: r.left + scrollX, y: r.top + scrollY, w: r.width, h: r.height };
   globalThis.__trTargetKind = fieldKind(el);
-  return { x, y, empty: value === '', tag: el.tagName.toLowerCase() };
+  return { x, y, tag: el.tagName.toLowerCase() };
 })"#
 );
 
@@ -1351,7 +1472,7 @@ pub const FIND_SPOT: &str = concat!(
 /// 넣으면 그 칸을 붙들어 둔다(뒤에 더 친 글자도 그 칸에 잇는다).
 /// 입력·텍스트 칸은 원래 값 설정자와 `input` 이벤트로, 편집 가능한 요소는 편집 명령으로 넣는다.
 pub const TYPE_INTO: &str = concat!(
-    r#"((rec, text, prev) => {
+    r#"((rec, ops, prev) => {
   prev = typeof prev === 'string' ? prev : '';"#,
     deep_js!(),
     sens_js!(),
@@ -1381,18 +1502,45 @@ pub const TYPE_INTO: &str = concat!(
   const cx = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), cy = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
   const top = deepAt(cx, cy);
   if (!top || (!holds(el, top) && !holds(top, el))) return no('covered');
-  if ((input || area ? el.value : el.textContent) !== prev) return no(prev ? 'the field changed' : 'not empty');
+  // 사용자가 복사본에서 본 값(처음이면 그 칸을 누를 때 있던 값, 그 뒤면 앞서 넣은 뒤의 값) 위에서 친 것이다: 페이지가 그 사이 값을 바꿨으면 넣지 않는다
+  const now = () => (input || area ? el.value : el.textContent);
+  if (now() !== prev) return no(prev ? 'the field changed' : 'not empty');
+  if (!ops.length) return { ok: true, v: now() };
   if (input || area) {
-    const all = prev + text;
-    const t = el.maxLength >= 0 ? all.slice(0, el.maxLength) : all;
-    if (prev && t.length <= prev.length) return no('the field is full');
-    const set = Object.getOwnPropertyDescriptor(input ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value').set;
-    set.call(el, t);
-    try { el.setSelectionRange(t.length, t.length); } catch (e) {}
-    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: t.slice(prev.length) }));
-    return { ok: true };
+    // 커서(고른 범위)에서부터 친 차례대로 고친다. 커서는 되살린 칸을 누른 자리에 있다(`cover::REPLAY_PRESS`). 고를 수 없는 종류(email …)는 끝이다
+    let v = el.value, s = v.length, e = v.length;
+    try { if (typeof el.selectionStart === 'number') { s = el.selectionStart; e = el.selectionEnd; } } catch (x) {}
+    const max = el.maxLength >= 0 ? el.maxLength : Infinity;
+    let typed = '';
+    for (const op of ops) {
+      if (op === 'Backspace' || op === 'Delete') {
+        // 글자 하나(코드 포인트)를 지운다: 대리쌍(이모지 …)은 두 단위를 함께 지운다
+        const hi = (i) => { const c = v.charCodeAt(i); return c >= 0xd800 && c < 0xdc00; }, lo = (i) => { const c = v.charCodeAt(i); return c >= 0xdc00 && c < 0xe000; };
+        if (s === e) {
+          if (op === 'Backspace' && s > 0) { s--; if (s > 0 && lo(s) && hi(s - 1)) s--; }
+          else if (op === 'Delete' && e < v.length) { e++; if (hi(e - 1) && lo(e)) e++; }
+        }
+        v = v.slice(0, s) + v.slice(e); e = s;
+      } else {
+        // 크롬은 maxlength를 넘는 글자를 받지 않는다
+        const room = Math.max(0, max - (v.length - (e - s)));
+        const t = op.slice(0, room);
+        v = v.slice(0, s) + t + v.slice(e); s += t.length; e = s; typed += t;
+      }
+    }
+    if (v === el.value) return prev && ops.every((o) => o.length === 1) ? no('the field is full') : { ok: true, v };
+    Object.getOwnPropertyDescriptor(input ? HTMLInputElement.prototype : HTMLTextAreaElement.prototype, 'value').set.call(el, v);
+    try { el.setSelectionRange(s, s); } catch (x) {}
+    el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: typed && ops.every((o) => o.length === 1) ? 'insertText' : 'insertReplacementText', data: typed || null }));
+    return { ok: true, v };
   }
-  return document.execCommand('insertText', false, text) ? { ok: true } : no('the editor refused the text');
+  for (let i = 0; i < ops.length; ) {
+    if (ops[i] === 'Backspace' || ops[i] === 'Delete') { document.execCommand(ops[i] === 'Backspace' ? 'delete' : 'forwardDelete'); i++; continue; }
+    let t = '';
+    while (i < ops.length && ops[i] !== 'Backspace' && ops[i] !== 'Delete') t += ops[i++];
+    if (!document.execCommand('insertText', false, t)) return no('the editor refused the text');
+  }
+  return { ok: true, v: now() };
 })"#
 );
 
@@ -1662,7 +1810,7 @@ mod tests {
     #[test]
     fn mark_links_leaves_mailto_and_tel_anchors_alone() {
         use crate::store::LinkRect;
-        let rect = |href: &str, plain| LinkRect { x: 10.0, y: 20.0, w: 50.0, h: 10.0, href: href.into(), new_tab: false, plain, rel: None, rp: None, target: None };
+        let rect = |href: &str, plain| LinkRect { x: 10.0, y: 20.0, w: 50.0, h: 10.0, href: href.into(), new_tab: false, plain, rel: None, rp: None, target: None, frame: false, fu: String::new(), title: String::new() };
         let ctl = |href: &str, plain| Control { k: Kind::Link, x: 10.0, y: 20.0, href: href.into(), plain, ..Default::default() };
         let mut links = vec![rect("mailto:a@b.c", true), rect("https://a.com/menu", true), rect("https://a.com/x", true)];
         mark_links(&mut links, &[ctl("mailto:a@b.c", false), ctl("https://a.com/menu", false), ctl("https://a.com/x", true)]);
@@ -1686,11 +1834,14 @@ mod tests {
         for k in ["h", "i", "x", "Backspace", "!"] {
             t.push_key(k);
         }
-        assert_eq!(t.text().as_deref(), Some("hi!"));
-        // 엔터는 양식을 전송하거나 줄을 바꾼다: 앞뒤 글자를 한 칸에 이어 붙일 수 없다
-        let mut e = t.clone();
-        e.push_key("Enter");
-        assert_eq!(e.text(), None, "Enter drops the typed text");
+        assert_eq!(t.text(), None, "a Backspace is carried as an edit, not folded into the text");
+        assert_eq!(t.edits_to_carry().map(|v| v.len()), Some(5));
+        // 엔터는 글자 뒤에 한 번 누른다. 그 뒤의 키는 모으지 않는다
+        let mut e = TypeBuf::default();
+        for k in ["a", "b", "Enter", "c"] {
+            e.push_key(k);
+        }
+        assert_eq!((e.text().as_deref(), e.entered()), (Some("ab"), true));
         // 탭은 다른 칸으로 옮긴다: 탭 앞뒤 글자가 한 칸에 합쳐져서는 안 된다
         let mut tab = TypeBuf::default();
         for k in ["a", "b", "Tab", "c", "d"] {
@@ -1719,8 +1870,10 @@ mod tests {
             assert_eq!(n.text(), None, "Backspace after {k} may delete anything");
         }
         // 이동 키 뒤에 친 글자는 어디에 들어갈지 모른다
+        let mut t = TypeBuf::default();
+        t.push_key("h");
         t.push_key("ArrowLeft");
-        assert_eq!(t.text().as_deref(), Some("hi!"));
+        assert_eq!(t.text().as_deref(), Some("h"));
         t.push_key("y");
         assert_eq!(t.text(), None);
         let mut k = TypeBuf::default();
@@ -1738,11 +1891,12 @@ mod tests {
         j.seal();
         j.compose("ㅎ");
         assert_eq!(j.text().as_deref(), Some("a안녀ㅎ"));
-        // 비어 있는 데서 지우기는 칸의 원래 글자를 지우려는 것일 수 있다
+        // 칸의 원래 글자를 지우는 것도 편집으로 옮긴다(되살린 칸의 값이 복사본의 값과 같을 때만 넣는다)
         let mut b = TypeBuf::default();
         b.push_key("Backspace");
+        b.push_key("Delete");
         b.push_key("a");
-        assert_eq!(b.text(), None);
+        assert_eq!(b.edits_to_carry(), Some(vec![Edit::Back, Edit::Del, Edit::Char('a')]));
         let mut m = TypeBuf::default();
         m.push_key("Shift");
         m.push_key("A");
@@ -1752,17 +1906,21 @@ mod tests {
     }
 
     #[test]
-    fn secrets_and_non_empty_fields_never_receive_text() {
+    fn secrets_never_receive_text_and_the_copy_value_is_what_it_is_typed_over() {
         let mut f = Control { k: Kind::Text, itype: "text".into(), empty: true, ..Default::default() };
-        assert!(may_type_into(&f, true));
-        assert!(!may_type_into(&f, false), "a field that already has text is left alone");
+        assert!(may_type_into(&f));
+        assert_eq!(typed_over(&f).as_deref(), Some(""));
+        f.empty = false;
+        assert_eq!(typed_over(&f), None, "an old copy without the value: only empty fields receive text");
+        f.val = Some("hello".into());
+        assert_eq!(typed_over(&f).as_deref(), Some("hello"));
         f.sens = true;
-        assert!(!may_type_into(&f, true));
+        assert!(!may_type_into(&f));
         f.sens = false;
         f.itype = "password".into();
-        assert!(!may_type_into(&f, true));
+        assert!(!may_type_into(&f));
         f.itype = "text".into();
         f.k = Kind::Button;
-        assert!(!may_type_into(&f, true));
+        assert!(!may_type_into(&f));
     }
 }

@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>hashroute</title>
+<nav style="margin:40px"><a data-p="a" href="#/a">Section A</a> | <a data-p="b" href="#/b">Section B</a></nav><main id="view" style="margin:40px">index</main>
+<script>
+const render = () => { document.getElementById("view").textContent = "route " + (location.hash || "none"); };
+window.addEventListener("hashchange", render);
+window.S = () => ({ view: document.getElementById("view").textContent });
+</script>

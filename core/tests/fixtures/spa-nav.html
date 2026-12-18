@@ -1,0 +1,26 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>spa nav</title>
+<!-- App Store Connect 같은 SPA 머리: 위 메뉴의 링크가 접힌 모바일 메뉴(display:none)에도 같은 주소로 한 번 더 있고,
+     문서의 눌림 처리기가 링크 이동을 막고 pushState로 화면을 바꾼다. 복사본에서 위 메뉴의 링크를 누르면 되살린 페이지에서 그 링크를 눌러 화면이 바뀌어야 한다 -->
+<body style="margin:0;font:20px/1.4 sans-serif">
+<nav id="top" style="margin:20px"></nav>
+<nav id="drawer" style="display:none"></nav>
+<h1 id="view" style="margin:20px"></h1>
+<div style="height:1500px"></div>
+<script>
+const k = new URLSearchParams(location.search).get('k');
+const links = ['apps', 'trends'].map((v) => `<a href="/spa-nav.html?k=${k}&v=${v}&c=${v}-${k}">${v}</a>`).join(' ');
+document.getElementById('top').innerHTML = links;
+document.getElementById('drawer').innerHTML = links;
+const render = () => { document.getElementById('view').textContent = new URLSearchParams(location.search).get('v') || ''; };
+render();
+document.addEventListener('click', (e) => {
+  const a = e.target.closest && e.target.closest('a[href]');
+  if (!a || a.origin !== location.origin || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  history.pushState(null, '', a.href);
+  render();
+});
+</script>
+</body>

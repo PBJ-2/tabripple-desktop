@@ -9,6 +9,8 @@
 //!
 //! 그래서 찍는 동안 ① 문서 뿌리(`html`)의 최소 크기를 지금 크기로 묶어 1px 폭 배치를 막고(늘 보이는 스크롤 막대의 자리도 묶는다: `GUTTER`)
 //! ② 브라우저가 보내는 두 `resize`를 페이지의 처리기보다 먼저 받아 넘기지 않는다.
+//! ③ 스크롤 앵커링을 끈다: 미디어 쿼리는 1×1 보기를 그대로 보아 반응형 페이지가 잠깐 좁은 화면 배치가 되고(격자가 한 줄로 쌓이고 머리가 낮아진다),
+//!   앵커링이 기준 요소가 움직인 만큼 스크롤을 옮기면 크로미움은 찍은 뒤에도 그 자리를 남긴다(실측: books.toscrape에서 30px 아래로 밀려 그 자리로 얼렸다).
 //! 같은 대상의 처리기는 붙인 차례로 불리므로(잡기 단계라도 대상 자신에서는 그렇다) 페이지보다 먼저 붙어야 한다: 새 문서마다 격리 세계에 미리 붙여 두고(`HOOK`) 찍는 동안만 켠다.
 //! 다만 주소를 받아 새로 연 탭의 첫 문서는 스크립트를 심기 전에 읽혀(실측: 자동 붙이기가 멈춰 세워도 그렇다) 그 문서가 먼저 붙인 처리기는 이벤트를 받는다.
 //! 페이지가 스스로 보내는 `resize`(`dispatchEvent(new Event('resize'))`: 대시보드가 차트를 다시 재게 할 때 쓴다)는 붙잡지 않는다(`isTrusted`).
@@ -127,11 +129,13 @@ const ARM: &str = r#"((key, until) => {
  // The root keeps its present size while the view is 1x1, so whatever lays the page out then does not lay it out one pixel wide.
  // It keeps the gutter of a classic scrollbar too: the scrollbar goes while the view covers the whole page, and without its gutter
  // the content would widen by its width.
+ // Scroll anchoring is off meanwhile: media queries still see the 1x1 view, so a responsive page lays out its narrow form for a moment
+ // (a grid stacks, a header gets lower), anchoring moves the scroll by how far the anchor moved, and the browser keeps that offset after the shot.
  let sheet = null;
  try {
    const cs = getComputedStyle(document.documentElement);
    sheet = new CSSStyleSheet();
-   sheet.replaceSync(`html{min-width:${cs.width}!important;min-height:${cs.height}!important;${GUTTER}}`);
+   sheet.replaceSync(`html{min-width:${cs.width}!important;min-height:${cs.height}!important;overflow-anchor:none!important;${GUTTER}}`);
    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
  } catch (_) { sheet = null; }
  // The HTML copy's capture (same world) leaves `sheet` out: it is ours, not the page's.

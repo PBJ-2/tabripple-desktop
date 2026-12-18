@@ -1,6 +1,6 @@
 [package]
 name = "tabripple-core"
-version = "0.1.2"
+version = "0.1.3"
 edition = "2024"
 publish = false
 
@@ -53,6 +53,11 @@ harness = false
 # HTML 복사본(`hybrid`) 시험: 정제·숨은 대상 검증·저장·실패 시 이미지 복사본으로 돌아가기. 통합 시험과 같은 방식으로 돌고 결과 표를 출력한다.
 [[test]]
 name = "hybrid"
+harness = false
+
+# 복사본 눌림 동등성 벤치: 진짜 페이지와 복사본(HTML·이미지)에서 같은 자리를 눌러 결과를 견주고 경우별 표와 실패 이유별 집계를 출력한다. 통합 시험과 같은 방식으로 돈다.
+[[test]]
+name = "parity"
 harness = false
 
 # testkit: 진짜 크로미움 없이 비동기 흐름을 재현하는 가짜 브라우저(`fakebrowser`). 에이전트 크레이트의 시험이 켠다. 제품 빌드에는 켜지지 않는다.

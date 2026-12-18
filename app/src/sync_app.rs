@@ -1625,12 +1625,24 @@ mod tests {
             browser.add_page("b", "https://b.test/", "B");
             let edit = edit.clone();
             browser.set_hook(move |r| {
-                if r.method != "Target.getTargets" || r.params.pointer("/filter/0/type")?.as_str()? != "tab" { return None }
+                if r.method != "Target.getTargets" { return None }
+                // 주기 작업은 모든 대상(`filter: [{}]`)을 한 번 읽어 페이지와 탭을 함께 쓴다: 그때는 페이지도 함께 답한다
+                let all = match r.params.pointer("/filter/0/type").and_then(Value::as_str) {
+                    Some("tab") => false,
+                    None if r.params.pointer("/filter/0").is_some() => true,
+                    _ => return None,
+                };
                 let edit = edit.load(Ordering::Relaxed);
-                Some(Reply::Ok(json!({ "targetInfos": [
-                    {"type": "tab", "url": "https://a.test/", "embedderData": {"tabPinned": edit > 0, "tabStripIndex": if edit == 2 { 0 } else { 1 }}},
-                    {"type": "tab", "url": "https://b.test/", "embedderData": {"tabPinned": true, "tabStripIndex": if edit == 2 { 1 } else { 0 }}}
-                ] })))
+                let mut infos = vec![
+                    json!({"type": "tab", "url": "https://a.test/", "embedderData": {"tabPinned": edit > 0, "tabStripIndex": if edit == 2 { 0 } else { 1 }}}),
+                    json!({"type": "tab", "url": "https://b.test/", "embedderData": {"tabPinned": true, "tabStripIndex": if edit == 2 { 1 } else { 0 }}}),
+                ];
+                if all {
+                    for (id, url, title) in [("a", "https://a.test/", "A"), ("b", "https://b.test/", "B")] {
+                        infos.push(json!({ "targetId": id, "type": "page", "title": title, "url": url, "attached": false, "canAccessOpener": false, "browserContextId": "DEFAULT" }));
+                    }
+                }
+                Some(Reply::Ok(json!({ "targetInfos": infos })))
             });
         }).await;
         ctl.set_settings(tabripple_core::Settings { restore_session: true, ..ctl.settings() });

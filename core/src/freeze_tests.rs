@@ -1283,10 +1283,12 @@ async fn late_resumed_iframe(probe: &'static str) -> (Rig, bool) {
     );
     let resumed = || rig.fb.calls("Runtime.runIfWaitingForDebugger").into_iter().any(|c| c.session.as_deref() == Some("F1"));
     assert!(rig.until(resumed).await, "the stalled iframe was never resumed");
-    // 심는 일이 풀려 끝까지 가면 컨트롤러가 이 iframe이 만져졌는지 묻는다
+    // 심는 일이 풀려 끝까지 가면 컨트롤러가 이 iframe이 만져졌는지 묻는다. 심는 명령은 한꺼번에 보냈으므로 모두 답을 기다리고 있다
     stall.store(false, Ordering::SeqCst);
-    for c in rig.fb.calls("Network.enable").into_iter().filter(|c| c.session.as_deref() == Some("F1")) {
-        rig.fb.complete(c.id, Reply::Ok(json!({})));
+    for m in ["Network.enable", "Page.addScriptToEvaluateOnNewDocument", "Target.setAutoAttach"] {
+        for c in rig.fb.calls(m).into_iter().filter(|c| c.session.as_deref() == Some("F1")) {
+            rig.fb.complete(c.id, Reply::Ok(json!({})));
+        }
     }
     let probed = || rig.fb.calls("Runtime.evaluate").iter().any(|c| c.session.as_deref() == Some("F1") && c.params["expression"].as_str() == Some(crate::js::FROM_START));
     assert!(rig.until(probed).await, "the late iframe was never asked whether it was touched");

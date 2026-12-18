@@ -537,8 +537,9 @@ wrap_task! {
                 }
                 return;
             };
-            // `load_url`은 브라우저 프로세스가 이동한다(`openurl.rs`의 새 탭과 같다)
+            // `load_url`은 브라우저 프로세스가 이동한다(`openurl.rs`의 새 탭과 같다). 크롬처럼 새 탭 페이지로 뒤로 갈 곳은 남기지 않는다
             frame.load_url(Some(&CefString::from(self.url.as_str())));
+            crate::openurl::forget_new_tab_page(&self.target);
             if self.source != 0 {
                 // 크롬은 새 탭을 앞에 고른다: 원래 탭을 다시 고른다(CEF의 `SetFocus`는 크롬 스타일에서 그 탭을 창의 고른 탭으로 만든다).
                 // 그 사이 사용자가 다른 탭을 골랐으면(새 탭이 더는 그 창의 고른 탭이 아니다) 그대로 둔다: 원래 탭으로 끌어오지 않는다
@@ -665,7 +666,7 @@ fn share_target() -> Option<(String, String)> {
 }
 
 /// 주소를 클립보드에 둔다(주소 형식과 글 형식 둘 다: 주소를 받는 앱과 글만 받는 앱 모두 붙여 넣을 수 있게).
-fn copy_url_to_pasteboard(url: &str) {
+pub(crate) fn copy_url_to_pasteboard(url: &str) {
     let text = NSString::from_str(url);
     // SAFETY: AppKit 클립보드의 표준 메시지만 메인 스레드에서 보낸다.
     unsafe {

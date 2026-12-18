@@ -13,8 +13,7 @@ pub(crate) struct Pin {
 }
 
 /// `Target.getTargets` 결과에서 탭 대상만 뽑는다. `embedderData`가 없으면(탭 대상을 모르는 엔진) 빈 목록이다.
-pub(crate) fn parse(result: &Value) -> Vec<Pin> {
-    let infos = result.get("targetInfos").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default();
+pub(crate) fn parse(infos: &[Value]) -> Vec<Pin> {
     infos
         .iter()
         .filter(|i| i.get("type").and_then(Value::as_str) == Some("tab"))
@@ -106,7 +105,12 @@ impl Inner {
     /// 탭 대상 목록을 읽어 핀 상태를 갱신한다. 주기 작업이 동결 판단 전에 부른다. 탭 줄 자리가 바뀐 탭은 창 소속을 다시 묻도록 적어 둔다.
     pub(crate) async fn refresh_pins(&self) {
         let Ok(result) = self.cdp.browser("Target.getTargets", json!({ "filter": [{ "type": "tab" }] })).await else { return };
-        let pins = parse(&result);
+        self.apply_pins(result.get("targetInfos").and_then(Value::as_array).map(Vec::as_slice).unwrap_or_default());
+    }
+
+    /// `refresh_pins`의 맞추기: 이미 읽은 대상 목록(`infos`, 탭이 아닌 대상이 섞여 있어도 된다)으로 한다.
+    pub(crate) fn apply_pins(&self, infos: &[Value]) {
+        let pins = parse(infos);
         let mut st = self.st.lock().unwrap();
         let before = st.tabs.list();
         apply(&mut st.tabs, &pins);
@@ -206,8 +210,8 @@ mod tests {
             { "type": "tab", "title": "no data", "url": "https://c.com/" },
             { "type": "page", "title": "A", "url": "https://a.com/", "embedderData": { "tabPinned": true } },
         ] });
-        assert_eq!(parse(&v), vec![Pin { index: Some(0), ..pin("https://a.com/", true) }, pin("https://b.com/", false)]);
-        assert!(parse(&json!({})).is_empty());
+        assert_eq!(parse(v["targetInfos"].as_array().unwrap()), vec![Pin { index: Some(0), ..pin("https://a.com/", true) }, pin("https://b.com/", false)]);
+        assert!(parse(&[]).is_empty());
     }
 
     #[test]

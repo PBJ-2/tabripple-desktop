@@ -1,0 +1,9 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>tabs</title>
+<div role="tablist" style="margin:40px"><button role="tab" data-p="t1" aria-selected="true" data-t="one">Overview</button> <button role="tab" data-p="t2" aria-selected="false" data-t="two">Reviews</button></div><div id="panel" style="margin:40px">panel one</div>
+<script>
+window.S = () => ({ panel: document.getElementById("panel").textContent });
+document.querySelectorAll("[role=tab]").forEach((b) => b.addEventListener("click", () => {
+  document.querySelectorAll("[role=tab]").forEach((x) => x.setAttribute("aria-selected", String(x === b)));
+  document.getElementById("panel").textContent = "panel " + b.dataset.t;
+}));
+</script>

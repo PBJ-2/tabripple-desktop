@@ -1,0 +1,8 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>badge</title>
+<button id="inbox" data-p="inbox" style="margin:40px">Inbox</button><div id="msg" style="margin:40px"></div>
+<script>
+const n = Number(localStorage.getItem("badge") || 0) + 1; localStorage.setItem("badge", String(n));
+document.getElementById("inbox").textContent = "Inbox (" + n + ")";
+window.S = { opened: 0 };
+document.getElementById("inbox").addEventListener("click", () => { S.opened++; document.getElementById("msg").textContent = "opened"; });
+</script>

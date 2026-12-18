@@ -1,0 +1,6 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>late-scripted</title>
+<div id="slot" style="height:60px;margin:20px 40px"></div><p style="margin:40px">The app menu above is drawn by script 800 ms after load; its links are handled by script.</p>
+<script>
+addEventListener("load", () => setTimeout(() => { document.getElementById("slot").innerHTML = `<a role="menuitem" data-action="open" data-p="m1" href="dest.html?from=m1">Overview</a> &nbsp; <a role="menuitem" data-action="open" data-p="m2" href="dest.html?from=m2">Reports</a>`; }, 800));
+document.addEventListener("click", (e) => { const a = e.target.closest("[data-action=open]"); if (!a) return; e.preventDefault(); location.href = a.href + "&js=1"; });
+</script>

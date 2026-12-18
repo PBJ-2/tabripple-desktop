@@ -1,0 +1,14 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>shadow-nav</title>
+<amp-nav style="display:block;margin:20px 40px"></amp-nav><p style="margin:40px">App Store Connect style navigation: the links are slot fallback content inside an open shadow root.</p>
+<script>
+customElements.define("amp-nav", class extends HTMLElement {
+  constructor() {
+    super();
+    const r = this.attachShadow({ mode: "open" });
+    r.innerHTML = `<style>ul{display:flex;gap:30px;list-style:none;padding:0}a{font:20px sans-serif}</style><header><nav><slot name="items"><ul>
+      <li><a data-p="apps" href="/parity/dest.html?from=apps">Apps</a></li>
+      <li><a data-p="sales" href="/parity/dest.html?from=sales">Sales and Trends</a></li>
+      <li><a data-p="pay" href="/parity/dest.html?from=pay">Payments</a></li></ul></slot></nav></header>`;
+  }
+});
+</script>

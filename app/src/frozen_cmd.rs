@@ -4,6 +4,9 @@
 //! 확대는 호스트별이라 복사본에서 확대하면 사이트가 아니라 복사본 호스트(같은 확대 단계의 복사본 모두, `copy_zoom.rs`)의 배율이 바뀌고
 //! 되살리면 사이트는 원래 배율로 돌아온다. 그래서 크롬에서 그 페이지를 확대했을 때처럼 되살린 사이트를 확대한다(사용자가 고른 사이트 배율 변경이다).
 //! 다시 하는 명령은 되살린 그 탭에만 건다(`replay_for`): 되살리는 사이 사용자가 같은 창의 다른 탭을 골라도 그 탭은 건드리지 않는다.
+//! 페이지 자체에 하는 명령(인쇄, 페이지 저장, 소스 보기, 탭 복제, QR 코드, 바로가기 만들기, 내 기기로 보내기)도 복사본에 하면 내부 주소와 정지 화면을 인쇄·저장·복제한다:
+//! 크롬에서는 늘 살아 있는 페이지에 하므로 되살린 뒤 같은 명령을 한다(`is_page_command`). 링크 이메일로 보내기와 링크 복사는 되살리지 않고 원래 주소로 한다
+//! (`email_link`, 크롬도 주소와 제목만 쓴다). 페이지 오른쪽 클릭 메뉴의 같은 명령(새로고침, 다른 이름으로 저장, 인쇄, 소스 보기)도 이 길을 탄다(`keepmenu.rs`).
 use crate::engine::{controller, spawn};
 use crate::handler::Handler;
 use cef::*;
@@ -24,8 +27,71 @@ fn replaying() -> &'static Mutex<HashSet<(i32, i32)>> {
 /// 캐시를 건너뛰는 새로고침(Cmd+Shift+R)과 캐시를 비우는 새로고침은 되살리는 불러오기가 캐시를 그대로 쓰므로 되살린 페이지에 다시 해야 한다.
 /// 북마크는 되살려 진짜 주소와 제목이 생긴 뒤에 해야 한다.
 fn replays_after_revive(command: i32) -> bool {
-    command != sys::IDC_RELOAD && (is_reload(command) || command == sys::IDC_BOOKMARK_THIS_TAB || is_zoom(command))
+    command != sys::IDC_RELOAD && revives_first(command)
 }
+
+/// 동결 탭에 내리면 먼저 되살리는 명령: 새로고침, 북마크, 확대, 페이지 자체에 하는 명령.
+fn revives_first(command: i32) -> bool {
+    is_reload(command) || command == sys::IDC_BOOKMARK_THIS_TAB || is_zoom(command) || is_page_command(command)
+}
+
+/// 페이지 자체에 하는 명령인가: 인쇄(크롬 인쇄 창, 시스템 인쇄 창), 페이지를 다른 이름으로 저장, 페이지 소스 보기, 탭 복제, QR 코드 만들기, 바로가기 만들기, 내 기기로 보내기.
+/// 복사본에 하면 정지 화면을 인쇄·저장하고 `tabripple://` 주소의 소스·복제 탭·QR 코드·바로가기를 만든다. 되살린 진짜 페이지에 다시 한다.
+fn is_page_command(command: i32) -> bool {
+    [
+        sys::IDC_PRINT,
+        sys::IDC_BASIC_PRINT,
+        sys::IDC_SAVE_PAGE,
+        sys::IDC_VIEW_SOURCE,
+        sys::IDC_DUPLICATE_TAB,
+        sys::IDC_QRCODE_GENERATOR,
+        sys::IDC_CREATE_SHORTCUT,
+        sys::IDC_SEND_TAB_TO_SELF,
+    ]
+    .contains(&command)
+}
+
+/// 크롬의 "링크 이메일로 보내기"(`chrome::EmailPageLocation`)가 여는 메일 주소: 제목은 "Fwd: <페이지 제목>", 본문은 빈 줄 둘과 페이지 주소다.
+/// 값은 크롬의 `base::EscapeQueryParamValue(…, false)`처럼 영숫자와 `-_.!~*'()`만 그대로 두고 나머지 바이트는 `%XX`로 쓴다.
+fn email_link(url: &str, title: &str) -> String {
+    fn escape(s: &str) -> String {
+        s.bytes()
+            .map(|b| if b.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+            .collect()
+    }
+    format!("mailto:?subject=Fwd:%20{}&body=%0A%0A{}", escape(title), escape(url))
+}
+
+/// 링크 이메일로 보내기·링크 복사(UI 스레드): 동결 탭이면 원래 주소로 하고 true(크롬 명령은 하지 않는다). 시크릿 탭도 크롬처럼 한다.
+fn act_on_original_url(tab: &str, command: i32) -> bool {
+    let Some(info) = controller().and_then(|c| c.list_tabs().into_iter().find(|t| t.id == tab)) else { return false };
+    if command == sys::IDC_EMAIL_PAGE_LOCATION {
+        open_external(&email_link(&info.url, tabripple_core::frozen_mark::strip(&info.title)));
+    } else {
+        crate::menufeeds::copy_url_to_pasteboard(&info.url);
+    }
+    tabripple_core::trace::log(format!("frozen command: chrome command {command} on frozen tab {tab}: used the original address"));
+    true
+}
+
+/// 주소를 macOS가 정한 앱으로 연다(메일 앱 등, 크롬의 `platform_util::OpenExternal`). 메인 스레드.
+#[cfg(target_os = "macos")]
+fn open_external(url: &str) {
+    use objc2::msg_send;
+    use objc2::runtime::{AnyObject, Bool};
+    use objc2_foundation::{NSString, NSURL};
+    let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url)) else { return };
+    // SAFETY: NSWorkspace의 표준 메시지를 메인 스레드(CEF UI 스레드)에서 보낸다
+    unsafe {
+        let ws: *mut AnyObject = msg_send![objc2::class!(NSWorkspace), sharedWorkspace];
+        if let Some(ws) = ws.as_ref() {
+            let _: Bool = msg_send![ws, openURL: &*ns_url];
+        }
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
+fn open_external(_: &str) {}
 
 /// 이 명령이 확대·축소·실제 크기인가. 되살린 사이트에 다시 한다. 되살리지 못해 탭이 아직 복사본이면 하지 않는다(복사본 호스트의 배율을 바꾸게 된다).
 fn is_zoom(command: i32) -> bool {
@@ -170,51 +236,66 @@ wrap_command_handler! {
             if command_id == sys::IDC_CLOSE_WINDOW && crate::hidden_ws::hide_instead_of_close(crate::handler::window_of(browser)) {
                 return 1;
             }
-            let reload = is_reload(command_id);
-            if !reload && command_id != sys::IDC_BOOKMARK_THIS_TAB && !is_zoom(command_id) {
-                return 0;
-            }
-            if replaying().lock().map(|mut s| s.remove(&(browser.identifier(), command_id))).unwrap_or(false) {
-                return 0;
-            }
-            let Some(tab) = frozen_target(browser) else { return 0 };
-            let Some(controller) = controller().cloned() else { return 0 };
-            tabripple_core::trace::log(format!("frozen command: chrome command {command_id} on frozen tab {tab}: reviving first"));
-            // 일반 새로고침: 되살리면 진짜 페이지가 뜬다(그게 새로고침이 하려던 일이다). 캐시를 건너뛰거나 비우는 새로고침과 북마크:
-            // 되살려 진짜 페이지가 뜬 뒤에 같은 명령을 다시 한다(캐시를 건너뛰는 불러오기, 진짜 주소와 제목).
-            let again = replays_after_revive(command_id).then(|| (browser.identifier(), command_id));
-            spawn(async move {
-                if let Err(e) = controller.user_revive(&tab).await {
-                    tabripple_core::trace::log(format!("frozen command: revive of {tab} failed: {e}"));
-                }
-                let Some((browser_id, command)) = again else { return };
-                let start = Instant::now();
-                loop {
-                    let ready = controller.list_tabs().into_iter().find(|t| t.id == tab).is_none_or(|t| !t.frozen && !t.loading);
-                    if ready || start.elapsed() > LOAD_PATIENCE {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                // 확대는 되살린 사이트에만 한다: 아직 복사본이면 복사본 호스트의 배율을 바꾸게 된다
-                if is_zoom(command) && controller.list_tabs().into_iter().any(|t| t.id == tab && t.frozen) {
-                    tabripple_core::trace::log(format!("frozen command: {tab} is still a copy: not zooming it"));
-                    return;
-                }
-                // 그 탭이 지금 창에서 고른(보이는) 탭인가: 아니면 크롬 명령은 고른 다른 탭에 걸린다(`replay_for`)
-                let selected = controller.list_tabs().into_iter().any(|t| t.id == tab && t.active);
-                post_task(ThreadId::UI, Some(&mut ReplayCommand::new(browser_id, command, selected)));
-            });
-            1
+            i32::from(intercept(browser, command_id))
         }
     }
+}
+
+/// 동결 탭에 내린 명령을 진짜 페이지에 하게 가로챈다(UI 스레드). 가로챘으면 true(크롬·CEF는 그 명령을 하지 않는다).
+/// 크롬 명령(`on_chrome_command`)과 페이지 오른쪽 클릭 메뉴의 명령(`keepmenu::KeepContextMenu`)이 함께 쓴다.
+pub fn intercept(browser: &Browser, command_id: i32) -> bool {
+    if command_id == sys::IDC_EMAIL_PAGE_LOCATION || command_id == sys::IDC_COPY_URL {
+        return frozen_target(browser).is_some_and(|tab| act_on_original_url(&tab, command_id));
+    }
+    if !revives_first(command_id) {
+        return false;
+    }
+    if replaying().lock().map(|mut s| s.remove(&(browser.identifier(), command_id))).unwrap_or(false) {
+        return false;
+    }
+    let Some(tab) = frozen_target(browser) else { return false };
+    let Some(controller) = controller().cloned() else { return false };
+    tabripple_core::trace::log(format!("frozen command: chrome command {command_id} on frozen tab {tab}: reviving first"));
+    // 일반 새로고침: 되살리면 진짜 페이지가 뜬다(그게 새로고침이 하려던 일이다). 캐시를 건너뛰거나 비우는 새로고침과 북마크:
+    // 되살려 진짜 페이지가 뜬 뒤에 같은 명령을 다시 한다(캐시를 건너뛰는 불러오기, 진짜 주소와 제목).
+    let again = replays_after_revive(command_id).then(|| (browser.identifier(), command_id));
+    // 되살린 뒤 명령을 할 때 그 문서가 이 동결 탭의 원래 문서인지 견주려고 원래 주소를 적어 둔다
+    let original = controller.list_tabs().into_iter().find(|t| t.id == tab).map(|t| t.url).unwrap_or_default();
+    spawn(async move {
+        if let Err(e) = controller.user_revive(&tab).await {
+            tabripple_core::trace::log(format!("frozen command: revive of {tab} failed: {e}"));
+        }
+        let Some((browser_id, command)) = again else { return };
+        let start = Instant::now();
+        loop {
+            let ready = controller.list_tabs().into_iter().find(|t| t.id == tab).is_none_or(|t| !t.frozen && !t.loading);
+            if ready || start.elapsed() > LOAD_PATIENCE {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+        // 확대와 페이지 명령은 되살린 사이트에만 한다: 아직 복사본이면 복사본 호스트의 배율을 바꾸거나 정지 화면을 인쇄·저장하게 된다
+        if (is_zoom(command) || is_page_command(command)) && controller.list_tabs().into_iter().any(|t| t.id == tab && t.frozen) {
+            tabripple_core::trace::log(format!("frozen command: {tab} is still a copy: not running chrome command {command} on it"));
+            return;
+        }
+        post_task(ThreadId::UI, Some(&mut ReplayCommand::new(browser_id, command, tab, original)));
+    });
+    true
+}
+
+/// 조각(`#`)만 다르면 같은 주소로 본다.
+fn same_url_ignoring_fragment(a: &str, b: &str) -> bool {
+    let strip = |s: &str| url::Url::parse(s).ok().map(|mut u| { u.set_fragment(None); u.to_string() });
+    matches!((strip(a), strip(b)), (Some(x), Some(y)) if x == y)
 }
 
 wrap_task! {
     struct ReplayCommand {
         browser_id: i32,
         command: i32,
-        selected: bool,
+        tab: String,
+        original: String,
     }
 
     impl Task {
@@ -226,7 +307,14 @@ wrap_task! {
             if tabripple_core::frozen_url::is_frozen(crate::engine::FROZEN_BASE, &url) {
                 return;
             }
-            match replay_for(self.command, self.selected) {
+            // 명령을 하는 이 순간 그 탭이 창에서 고른(보이는) 탭인가: 아니면 크롬 명령은 고른 다른 탭에 걸린다(`replay_for`)
+            let selected = controller().is_some_and(|c| c.list_tabs().into_iter().any(|t| t.id == self.tab && t.active));
+            // 인쇄·저장·탭 복제 같은 페이지 명령은 되살린 그 원래 문서에만 한다: 그 사이 다른 곳으로 이동했으면 그 문서를 인쇄·저장·복제하게 된다
+            if is_page_command(self.command) && !same_url_ignoring_fragment(&url, &self.original) {
+                tabripple_core::trace::log(format!("frozen command: chrome command {} not replayed: the tab is no longer on the revived page", self.command));
+                return;
+            }
+            match replay_for(self.command, selected) {
                 Some(Replay::Zoom(zoom)) => host.zoom(zoom),
                 Some(Replay::ReloadIgnoringCache) => browser.reload_ignore_cache(),
                 Some(Replay::Chrome) => {
@@ -296,6 +384,24 @@ mod tests {
             assert!(is_zoom(zoom) && replays_after_revive(zoom));
         }
         assert!(!is_zoom(sys::IDC_RELOAD) && !is_zoom(sys::IDC_BOOKMARK_THIS_TAB));
+    }
+
+    /// 페이지 자체에 하는 명령(인쇄, 저장, 소스 보기, 탭 복제 …)은 동결 탭이면 되살린 진짜 페이지에 다시 한다(복사본의 정지 화면과 내부 주소를 쓰지 않는다).
+    /// 링크 이메일로 보내기는 되살리지 않고 원래 주소로 크롬과 같은 메일 주소를 만든다.
+    #[test]
+    fn page_commands_run_on_the_revived_page_and_email_link_uses_the_original_address() {
+        for command in [sys::IDC_PRINT, sys::IDC_BASIC_PRINT, sys::IDC_SAVE_PAGE, sys::IDC_VIEW_SOURCE, sys::IDC_DUPLICATE_TAB, sys::IDC_QRCODE_GENERATOR] {
+            assert!(is_page_command(command) && revives_first(command) && replays_after_revive(command), "{command}");
+            assert_eq!(replay_for(command, true), Some(Replay::Chrome), "{command}");
+            assert_eq!(replay_for(command, false), None, "{command} must not hit another tab");
+        }
+        for command in [sys::IDC_EMAIL_PAGE_LOCATION, sys::IDC_COPY_URL, sys::IDC_NEW_TAB, sys::IDC_BACK] {
+            assert!(!revives_first(command), "{command}");
+        }
+        assert_eq!(
+            email_link("https://a.test/p?q=1&r=a b", "뉴스 & 날씨"),
+            "mailto:?subject=Fwd:%20%EB%89%B4%EC%8A%A4%20%26%20%EB%82%A0%EC%94%A8&body=%0A%0Ahttps%3A%2F%2Fa.test%2Fp%3Fq%3D1%26r%3Da%20b"
+        );
         assert!(is_reload(sys::IDC_RELOAD_BYPASSING_CACHE) && is_reload(sys::IDC_RELOAD_CLEARING_CACHE) && is_reload(sys::IDC_RELOAD));
     }
 

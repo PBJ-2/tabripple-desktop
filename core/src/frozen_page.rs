@@ -215,7 +215,7 @@ pub fn render(base: &str, m: &Meta, layers: &Layers, plan: &Plan, icon: Option<&
 img{left:0;user-select:none;-webkit-user-drag:none}.o{z-index:1}.r{z-index:2;left:0;top:0;width:100%;height:100%;cursor:default}.r>*,.zm>*{position:absolute;display:block}\
 .t{color:transparent;white-space:pre;line-height:1;font-family:fit;cursor:text}.t.f{font-family:fit0}.t.a{pointer-events:none}.t.u{user-select:none}.h{cursor:pointer}\
 .b{white-space:pre;font-size:0;line-height:0;pointer-events:none}.b>.t{position:relative;vertical-align:top;unicode-bidi:isolate}.b>.t:not(.a){pointer-events:auto}\
-.l{z-index:4}.g{left:0;width:100%;background:#f2f2f2}.s{width:1px;height:1px}.pn{pointer-events:none}\
+.j{font-size:0;line-height:0;white-space:pre;pointer-events:none}.l{z-index:4}.g{left:0;width:100%;background:#f2f2f2}.s{width:1px;height:1px}.pn{pointer-events:none}\
 .k{position:fixed;z-index:10;right:16px;bottom:16px;box-sizing:border-box;padding:8px 14px;border-radius:999px;background:#202124;color:#fff;\
 font:13px/1.4 system-ui,sans-serif;text-decoration:none;box-shadow:0 1px 6px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .15s}\
 .k.n{bottom:72px}html:hover .k{opacity:.92;pointer-events:auto}",
@@ -362,9 +362,10 @@ color:#202124;font:14px/1.5 system-ui,sans-serif;font-style:normal;word-break:ke
         let target = if l.new_tab { " target=\"_blank\" rel=\"noopener noreferrer\"" } else { " rel=\"noreferrer\"" };
         // 링크 앵커는 손 모양이다. 같은 자리의 커서 자리가 다른 커서였으면 그 커서를 넘겨받는다
         let style = li.map(|i| hot_look(&hot[i])).unwrap_or_default();
+        let title = if l.title.is_empty() { String::new() } else { format!(" title=\"{}\"", esc(&l.title)) };
         let _ = write!(
             h,
-            "<a class=\"l\" href=\"{}\"{target} style=\"left:{}px;top:{}px;width:{}px;height:{}px{style}\"></a>",
+            "<a class=\"l\" href=\"{}\"{target}{title} style=\"left:{}px;top:{}px;width:{}px;height:{}px{style}\"></a>",
             esc(&l.href), l.x, l.y, l.w, l.h
         );
     }
@@ -579,6 +580,10 @@ fn text_layer(h: &mut String, texts: &[crate::store::TextRect], z: f64, dsf: f64
         let end = (i + 1..texts.len()).find(|&k| texts[k].join == 0).unwrap_or(texts.len());
         let run = &texts[i..end];
         let (x0, y0) = (r2(run[0].x * z), r2(run[0].y * z));
+        // 앞 흐름과의 사이(줄바꿈·탭): 크기 없는 글로 두어 상자 자리는 그대로이고 고른 글에만 든다. 글자 상자들은 흐름 밖(절대 배치)이라 크롬이 그 사이에 아무것도 넣지 않는다
+        if !run[0].sep.is_empty() {
+            let _ = write!(h, "<i class=\"j\">{}</i>", esc(&run[0].sep));
+        }
         if run.len() > 1 {
             let _ = write!(h, "<span class=\"b\" style=\"left:{x0}px;top:{y0}px\">");
         }
@@ -602,7 +607,8 @@ fn text_layer(h: &mut String, texts: &[crate::store::TextRect], z: f64, dsf: f64
                 None => (" f", String::new()),
             };
             let pad = if pad > 0.0 { format!(";padding-right:{pad}px") } else { String::new() };
-            let _ = write!(h, "<span class=\"t{cls}{f}\" style=\"{at}font-size:{fs}px{ls}{pad}\">{}</span>", esc(&text));
+            let title = if t.title.is_empty() { String::new() } else { format!(" title=\"{}\"", esc(&t.title)) };
+            let _ = write!(h, "<span class=\"t{cls}{f}\"{title} style=\"{at}font-size:{fs}px{ls}{pad}\">{}</span>", esc(&text));
             flow += adv;
         }
         if run.len() > 1 {
@@ -675,14 +681,15 @@ mod tests {
         let layers = Layers {
             pins: Vec::new(),
             links: vec![
-                LinkRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, href: "https://ok.com/?a=1&b=2".into(), new_tab: true, plain: true, rel: None, rp: None, target: None },
-                LinkRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, href: "javascript:alert(1)".into(), new_tab: false, plain: true, rel: None, rp: None, target: None },
-                LinkRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, href: "mailto:a@b.c".into(), new_tab: false, plain: true, rel: None, rp: None, target: None },
-                LinkRect { x: 9.0, y: 2.0, w: 3.0, h: 4.0, href: "https://js.example/menu".into(), new_tab: false, plain: false, rel: None, rp: None, target: None },
+                LinkRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, href: "https://ok.com/?a=1&b=2".into(), new_tab: true, plain: true, rel: None, rp: None, target: None, frame: false, fu: String::new(), title: String::new() },
+                LinkRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, href: "javascript:alert(1)".into(), new_tab: false, plain: true, rel: None, rp: None, target: None, frame: false, fu: String::new(), title: String::new() },
+                LinkRect { x: 1.0, y: 2.0, w: 3.0, h: 4.0, href: "mailto:a@b.c".into(), new_tab: false, plain: true, rel: None, rp: None, target: None, frame: false, fu: String::new(), title: String::new() },
+                LinkRect { x: 9.0, y: 2.0, w: 3.0, h: 4.0, href: "https://js.example/menu".into(), new_tab: false, plain: false, rel: None, rp: None, target: None, frame: false, fu: String::new(), title: String::new() },
             ],
-            texts: vec![TextRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, text: "a<b>".into(), arrow: false, join: 0, nosel: false }],
+            texts: vec![TextRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, text: "a<b>".into(), arrow: false, join: 0, nosel: false, sep: String::new(), title: String::new() }],
             controls: Vec::new(),
             hot: None,
+            frames: Vec::new(),
         };
         let html = render("http://x.invalid/f/", &m, &layers, &plan(&m), None, false);
         assert!(html.contains(&format!("<title>{}</title>", esc("<제목>"))));
@@ -706,14 +713,14 @@ mod tests {
     fn cursor_places_render_inside_the_revive_anchor() {
         use crate::controls::{Control, Kind};
         let m = meta(3000, 3000, 0, false);
-        let link = LinkRect { x: 10.0, y: 150.0, w: 30.0, h: 18.0, href: "https://ok.com/".into(), new_tab: false, plain: true, rel: None, rp: None, target: None };
+        let link = LinkRect { x: 10.0, y: 150.0, w: 30.0, h: 18.0, href: "https://ok.com/".into(), new_tab: false, plain: true, rel: None, rp: None, target: None, frame: false, fu: String::new(), title: String::new() };
         let hot = |x: f64, cur: &str, cue: bool, line: Option<&str>, dark: bool| Hot { x, y: 150.0, w: 30.0, h: 18.0, cur: cur.into(), cue, line: line.map(String::from), round: 4.0, dark };
         let layers = Layers {
             pins: Vec::new(),
             links: vec![link],
             texts: vec![
-                TextRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, text: "read".into(), arrow: false, join: 0, nosel: false },
-                TextRect { x: 0.0, y: 20.0, w: 10.0, h: 10.0, text: "btn".into(), arrow: true, join: 0, nosel: false },
+                TextRect { x: 0.0, y: 0.0, w: 10.0, h: 10.0, text: "read".into(), arrow: false, join: 0, nosel: false, sep: String::new(), title: String::new() },
+                TextRect { x: 0.0, y: 20.0, w: 10.0, h: 10.0, text: "btn".into(), arrow: true, join: 0, nosel: false, sep: String::new(), title: String::new() },
             ],
             controls: Vec::new(),
             hot: Some(vec![
@@ -723,6 +730,7 @@ mod tests {
                 hot(300.0, "x;}body{color:red", true, Some("red;}x{"), false),
                 Hot { x: 0.0, y: 400.0, w: 1000.0, h: 600.0, cur: "pointer".into(), cue: true, ..Hot::default() },
             ]),
+            frames: Vec::new(),
         };
         let html = render("http://x.invalid/f/", &m, &layers, &plan(&m), None, false);
         let anchor = html.find("<a class=\"r\"").unwrap();

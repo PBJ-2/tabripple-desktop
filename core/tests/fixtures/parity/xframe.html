@@ -1,0 +1,3 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}</style><title>xframe</title>
+<p style="margin:20px 40px">Embedded player:</p><iframe id="f" src="http://localhost:__PORT__/parity/xframe-inner.html" style="margin-left:40px;width:400px;height:200px;border:1px solid #999"></iframe>
+<script>let played = 0; addEventListener('message', (e) => { if (e.data === 'play') played++; }); window.S = () => ({ played });</script>

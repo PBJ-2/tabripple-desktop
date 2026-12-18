@@ -1,0 +1,17 @@
+<!doctype html><meta charset="utf-8"><title>link-settle</title>
+<style>body{margin:0}.sp{height:2600px;background:#eef;font:40px sans-serif;padding:20px;box-sizing:border-box}a{position:absolute;left:40px;top:1450px;font:22px sans-serif}</style>
+<script>
+// 시험용: 다른 문서로 가지 않는 링크("More", 빈 주소) 하나. 두 번째 불러오기부터(`k` 질의 값별로 기억) 3초 동안은 100px 아래에 있다가 제자리로 온다(불러오는 표시가 밀어 두었다가 걷히는 것처럼).
+window.R = { more: 0 };
+// 평범한 링크처럼 보이게 처리기는 문서 한 곳에서 맡는다(링크에 달지 않는다)
+addEventListener('click', (e) => { if (e.target.closest('a')) { e.preventDefault(); R.more++; } });
+const P = new URLSearchParams(location.search);
+const key = 'seen-' + (P.get('k') || 'x');
+const later = localStorage.getItem(key) === '1';
+localStorage.setItem(key, '1');
+addEventListener('DOMContentLoaded', () => {
+  const a = document.getElementById('more');
+  if (later && P.get('settle')) { a.style.top = '1550px'; setTimeout(() => { a.style.top = ''; }, 3000); }
+});
+</script>
+<div class="sp">spacer</div><a id="more" href="">More</a>

@@ -3,6 +3,7 @@ use crate::error::{Error, Result};
 use crate::transport::Link;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -19,15 +20,15 @@ pub struct Event {
 
 type Pending = Mutex<HashMap<u64, oneshot::Sender<Result<Value>>>>;
 
-struct PendingCall<'a> {
-    pending: &'a Pending,
+struct PendingCall {
+    inner: Arc<Inner>,
     id: u64,
 }
 
-impl Drop for PendingCall<'_> {
+impl Drop for PendingCall {
     fn drop(&mut self) {
         // A shorter caller deadline may drop the wait before CDP sends any reply.
-        self.pending.lock().unwrap().remove(&self.id);
+        self.inner.pending.lock().unwrap().remove(&self.id);
     }
 }
 
@@ -133,6 +134,18 @@ impl Cdp {
     pub async fn page(&self, session: &str, method: &str, params: Value) -> Result<Value> {
         self.call(Some(session), method, params).await
     }
+
+    /// 탭 세션으로 명령을 지금 보내고, 답을 기다리는 일만 돌려준다. 이렇게 잇달아 보낸 명령은 서로의 답을 기다리지 않고 보낸 차례대로 세션에 닿는다
+    /// (붙이기 직후 도구를 심는 명령을 한 번에 보내고 곧바로 출발시킬 때, `events::setup_session`).
+    pub fn page_now(&self, session: &str, method: &str, params: Value) -> impl Future<Output = Result<Value>> + Send + use<> {
+        let sent = (!method.starts_with(SYNC_PREFIX)).then(|| self.0.send(Some(session), method, params));
+        async move {
+            match sent {
+                Some(reply) => reply.await,
+                None => Err(Error::Protocol { code: -32601, message: "Sync methods are unavailable on the general controller".into() }),
+            }
+        }
+    }
 }
 
 const SYNC_PREFIX: &str = "TabRippleSync.";
@@ -156,29 +169,39 @@ impl SyncCdp {
 }
 
 impl Inner {
-    async fn call(&self, session: Option<&str>, method: &str, params: Value) -> Result<Value> {
+    async fn call(self: &Arc<Self>, session: Option<&str>, method: &str, params: Value) -> Result<Value> {
+        self.send(session, method, params).await
+    }
+
+    /// 명령을 지금 보내고(부르는 즉시) 답을 기다리는 일을 돌려준다. 기다리는 일을 버리면 답 자리도 지운다.
+    fn send(self: &Arc<Self>, session: Option<&str>, method: &str, params: Value) -> impl Future<Output = Result<Value>> + Send + use<> {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = oneshot::channel();
         self.pending.lock().unwrap().insert(id, tx);
-        let _pending = PendingCall { pending: &self.pending, id };
+        let pending = PendingCall { inner: self.clone(), id };
         let mut msg = json!({ "id": id, "method": method, "params": params });
         if let Some(s) = session {
             msg["sessionId"] = json!(s);
             self.note_sent(s, method, &msg["params"]);
         }
-        self.transport.send(msg.to_string())?;
+        let sent = self.transport.send(msg.to_string());
         let started = std::time::Instant::now();
-        let result = match tokio::time::timeout(CALL_TIMEOUT, rx).await {
-            Ok(Ok(r)) => r,
-            Ok(Err(_)) => Err(Error::Closed),
-            Err(_) => Err(Error::Timeout(method.to_string())),
-        };
-        // 진단 로그: 실패했거나 1초 넘게 걸린 호출만 남긴다. 요청 값은 남기지 않는다(동기화 호출에는 비밀번호가 실린다).
-        if result.is_err() || started.elapsed().as_secs() >= 1 {
-            let err = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
-            crate::trace::log(format!("cdp {method} session={session:?} took {}ms {err}", started.elapsed().as_millis()));
+        let (method, session) = (method.to_string(), session.map(String::from));
+        async move {
+            let _pending = pending;
+            sent?;
+            let result = match tokio::time::timeout(CALL_TIMEOUT, rx).await {
+                Ok(Ok(r)) => r,
+                Ok(Err(_)) => Err(Error::Closed),
+                Err(_) => Err(Error::Timeout(method.clone())),
+            };
+            // 진단 로그: 실패했거나 1초 넘게 걸린 호출만 남긴다. 요청 값은 남기지 않는다(동기화 호출에는 비밀번호가 실린다).
+            if result.is_err() || started.elapsed().as_secs() >= 1 {
+                let err = result.as_ref().err().map(|e| e.to_string()).unwrap_or_default();
+                crate::trace::log(format!("cdp {method} session={session:?} took {}ms {err}", started.elapsed().as_millis()));
+            }
+            result
         }
-        result
     }
 
     fn note_sent(&self, session: &str, method: &str, params: &Value) {

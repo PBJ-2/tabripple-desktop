@@ -280,15 +280,13 @@ fn scheme_of(url: &str) -> Option<String> {
 
 /// 다른 앱의 스킴(`antigravity://`, `zoommtg://`, `mailto:` …)으로 가는 이동을 macOS에 넘길지 정한다. 넘기면 크로미움이 크롬과 같이 처리한다
 /// (`ChromeContentBrowserClient::HandleExternalProtocol`: 크롬의 확인 창이나 바로 열기, 여는 앱이 없으면 아무것도 하지 않음).
-/// 탭은 보던 화면에 남는다. 넘기지 않으면 지금처럼 오류 화면(`ERR_UNKNOWN_URL_SCHEME`)이 된다.
-/// - 탭(최상위 프레임)의 이동만: 프레임 안의 이동은 사용자가 눌렀는지 이 단계에서 알 수 없어 넘기지 않는다.
+/// 탭은 보던 화면에 남는다. 넘기지 않으면 오류 화면(`ERR_UNKNOWN_URL_SCHEME`)이 된다.
+/// - 탭의 이동이든 프레임 안의 이동이든 넘긴다(크롬처럼 iframe이 연 `zoommtg:` 등도 연다). 사용자가 눌렀는지, 샌드박스 프레임인지, 연달아 여는지는
+///   넘겨받은 크로미움이 크롬과 똑같이 따진다(`ExternalProtocolHandler`: 확인 창, 사용자 동작 없는 연이은 열기 막기, 샌드박스 플래그).
 /// - 브라우저가 다루는 스킴(`file:`·`javascript:`·`data:`·`chrome:`·`tabripple:` 등)은 넘기지 않는다.
-/// - 우리 화면·크롬 화면이 시작했거나(`initiator`) 그 화면을 보이던 탭(`page`)의 이동은 넘기지 않는다.
+/// - 우리 화면·크롬 화면이 시작했거나(`initiator`) 그 화면을 보이던 탭(`page`: 탭의 최상위 문서 주소)의 이동은 넘기지 않는다. 복사본 안의 프레임도 넘기지 않는다.
 /// - 사용자가 다루는 탭이어야 한다(`users_tab`, 맨 끝에 묻는다): 에이전트가 조작하는(숨은) 작업공간의 탭은 넘기지 않는다.
-pub fn launches_external_app(url: &str, main_frame: bool, initiator: Option<&str>, page: &str, users_tab: impl FnOnce() -> bool) -> bool {
-    if !main_frame {
-        return false;
-    }
+pub fn launches_external_app(url: &str, initiator: Option<&str>, page: &str, users_tab: impl FnOnce() -> bool) -> bool {
     let Some(scheme) = scheme_of(url) else { return false };
     if BROWSER_SCHEMES.contains(&scheme.as_str()) {
         return false;
@@ -373,14 +371,33 @@ wrap_resource_request_handler! {
 
 /// 다른 앱의 스킴으로 가는 탭 이동이면(`launches_external_app`) 그 이동을 macOS에 넘기는 처리기를 돌려준다.
 /// CEF는 처리기가 없거나 `allow_os_execution`을 켜지 않은 요청을 `ERR_UNKNOWN_URL_SCHEME`으로 끝내 오류 화면을 띄운다.
-fn external_app(browser: Option<&Browser>, frame: Option<&Frame>, request: Option<&Request>, request_initiator: Option<&CefString>) -> Option<ResourceRequestHandler> {
+fn external_app(browser: Option<&Browser>, request: Option<&Request>, request_initiator: Option<&CefString>) -> Option<ResourceRequestHandler> {
     let (browser, request) = (browser?, request?);
     let url = CefString::from(&request.url()).to_string();
-    let main = request.resource_type().get_raw() == ResourceType::MAIN_FRAME.get_raw();
-    let page = frame.map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
+    // 거의 모든 요청은 브라우저가 다루는 스킴이다: 탭 문서 주소를 읽기 전에 거른다
+    if scheme_of(&url).is_none_or(|s| BROWSER_SCHEMES.contains(&s.as_str())) {
+        return None;
+    }
+    // 프레임 안의 이동이어도 탭이 보이는 문서(최상위 프레임)로 우리 화면인지 가린다
+    let page = browser.main_frame().map(|f| CefString::from(&f.url()).to_string()).unwrap_or_default();
     let initiator = request_initiator.map(|s| s.to_string());
-    let users_tab = || crate::footprint::target_of(browser.identifier()).is_some_and(|t| crate::engine::is_users_tab(&t));
-    launches_external_app(&url, main, initiator.as_deref(), &page, users_tab).then(ExternalApp::new)
+    launches_external_app(&url, initiator.as_deref(), &page, || is_users_browser(browser)).then(ExternalApp::new)
+}
+
+/// 이 브라우저(탭)가 사용자가 다루는 탭인가(`engine::is_users_tab`). `window.open('zoommtg:…')`·`target=_blank` 링크로 막 만들어진 탭은 첫 이동이
+/// 컨트롤러가 그 탭을 알기 전에 오므로, 컨트롤러가 아직 모르는 탭이면 그 탭을 연 탭(`opener_identifier`)이 사용자 탭인지로 정한다.
+/// 에이전트 작업공간의 탭이나 에이전트가 방금 조작한 사용자 탭이 연 탭은 아니다. 연 탭을 모르면(연 쪽 없이 만든 탭) 넘기지 않는다.
+fn is_users_browser(browser: &Browser) -> bool {
+    let own = crate::footprint::target_of(browser.identifier());
+    if own.as_deref().is_some_and(crate::engine::is_users_tab) {
+        return true;
+    }
+    let known = own.is_some_and(|t| crate::engine::controller().is_some_and(|c| c.list_tabs().iter().any(|x| x.id == t)));
+    if known {
+        return false;
+    }
+    let opener = browser.host().map(|h| h.opener_identifier()).unwrap_or(0);
+    opener != 0 && crate::footprint::target_of(opener).is_some_and(|t| crate::engine::is_users_tab(&t))
 }
 
 wrap_resource_request_handler! {
@@ -484,7 +501,7 @@ wrap_request_handler! {
         fn resource_request_handler(
             &self,
             browser: Option<&mut Browser>,
-            frame: Option<&mut Frame>,
+            _frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             is_navigation: i32,
             _is_download: i32,
@@ -497,7 +514,7 @@ wrap_request_handler! {
                 return Some(h);
             }
             // 사용자 탭이 다른 앱의 스킴으로 가는 이동은 크롬처럼 그 앱에 넘긴다
-            if let Some(h) = external_app(browser.as_deref(), frame.as_deref(), request.as_deref(), request_initiator) {
+            if let Some(h) = external_app(browser.as_deref(), request.as_deref(), request_initiator) {
                 return Some(h);
             }
             crate::fonttee::handler_for(browser, request)
@@ -567,25 +584,23 @@ mod tests {
         }
     }
 
-    /// 사용자 탭이 웹 페이지에서 다른 앱의 스킴으로 가면 macOS에 넘긴다. 에이전트 작업공간의 탭, 프레임 안의 이동, 브라우저가 다루는 스킴,
-    /// 우리 화면·크롬 화면에서 시작했거나 그 화면을 보이던 탭의 이동은 넘기지 않는다(지금처럼 오류 화면이다).
+    /// 사용자 탭이 웹 페이지에서(프레임 안에서도) 다른 앱의 스킴으로 가면 macOS에 넘긴다. 에이전트 작업공간의 탭, 브라우저가 다루는 스킴,
+    /// 우리 화면·크롬 화면에서 시작했거나 그 화면을 보이던 탭의 이동은 넘기지 않는다(오류 화면이다).
     #[test]
     fn only_user_tabs_hand_other_apps_schemes_to_macos() {
         let web = Some("https://accounts.google.com");
         let page = "https://accounts.google.com/signin";
         for url in ["antigravity://oauth-success", "vscode://file/a", "zoommtg://zoom.us/join?confno=1", "slack://open", "mailto:a@b.test", "tel:+821012345678", "itms-apps://apps.apple.com/app/id1", "Zoommtg://x"] {
-            assert!(launches_external_app(url, true, web, page, || true), "{url}");
+            assert!(launches_external_app(url, web, page, || true), "{url}");
             // 브라우저가 연 이동(시작한 출처가 없다)과 불투명 출처(샌드박스 iframe이 연 탭 이동 등)도 웹 페이지와 같다
-            assert!(launches_external_app(url, true, None, "about:blank", || true), "{url}");
-            assert!(launches_external_app(url, true, Some("null"), page, || true), "{url}");
+            assert!(launches_external_app(url, None, "about:blank", || true), "{url}");
+            assert!(launches_external_app(url, Some("null"), page, || true), "{url}");
             // 에이전트가 조작하는 작업공간의 탭, 아직 모르는 탭
-            assert!(!launches_external_app(url, true, web, page, || false), "{url}");
-            // 프레임 안의 이동
-            assert!(!launches_external_app(url, false, web, page, || true), "{url}");
+            assert!(!launches_external_app(url, web, page, || false), "{url}");
             // 복사본·보관함·설정 화면·크롬 화면·개발자 도구에서 시작했거나 그 화면을 보이던 탭
             for internal in ["tabripple://frozen", "TabRipple://archive", "tabripple://settings", "chrome://settings", "chrome-untrusted://print", "devtools://devtools"] {
-                assert!(!launches_external_app(url, true, Some(internal), page, || true), "{internal} → {url}");
-                assert!(!launches_external_app(url, true, None, &format!("{internal}/x"), || true), "{internal} page → {url}");
+                assert!(!launches_external_app(url, Some(internal), page, || true), "{internal} → {url}");
+                assert!(!launches_external_app(url, None, &format!("{internal}/x"), || true), "{internal} page → {url}");
             }
         }
         for url in [
@@ -604,10 +619,10 @@ mod tests {
             "a b://x",
             "",
         ] {
-            assert!(!launches_external_app(url, true, web, page, || true), "{url}");
+            assert!(!launches_external_app(url, web, page, || true), "{url}");
         }
         // 사용자 탭인지는 다른 조건을 다 지난 뒤에만 묻는다(입출력 스레드에서 컨트롤러를 잠그는 일을 줄인다)
-        assert!(!launches_external_app("https://a.test/", true, web, page, || panic!("asked")));
+        assert!(!launches_external_app("https://a.test/", web, page, || panic!("asked")));
     }
 
     fn frozen() -> String {

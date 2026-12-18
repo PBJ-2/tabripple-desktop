@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}input{font:20px sans-serif;width:300px}</style><title>form</title>
+<form id="f" style="margin:40px" action="/parity/dest.html"><p><input id="q" name="q" value="hello" autocomplete="off"></p><p><input id="e" name="e" autocomplete="off" placeholder="Search"> <button>Go</button></p></form>
+<script>
+let subs = 0;
+document.getElementById('f').addEventListener('submit', (ev) => { ev.preventDefault(); subs++; });
+window.S = () => ({ q: document.getElementById('q').value, e: document.getElementById('e').value, subs });
+</script>

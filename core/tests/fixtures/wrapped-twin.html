@@ -1,0 +1,10 @@
+<!doctype html><meta charset="utf-8"><title>wrapped-twin</title>
+<style>body{margin:0;font:20px sans-serif}p{margin:40px;width:300px;line-height:30px}.twin{position:absolute;display:block;width:40px;height:12px}</style>
+<!-- 시험용: 두 줄로 꺾이는 링크의 상자 가운데는 줄 사이 빈틈이고, 그 빈틈에 같은 주소의 새 탭 링크(빈 상자)가 있다 -->
+<p>See <a id="w" href="/plain.html?from-wrap">the annual community survey results and methodology</a> here.</p>
+<a class="twin" href="/plain.html?from-wrap" target="_blank" rel="noopener"></a>
+<script>
+const r = document.getElementById('w').getBoundingClientRect(), t = document.querySelector('.twin');
+t.style.left = (r.left + r.width / 2 - 20) + 'px';
+t.style.top = (r.top + r.height / 2 - 6) + 'px';
+</script>

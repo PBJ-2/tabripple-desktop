@@ -7,17 +7,21 @@
 //! CDP `Page.navigate`에 Referer를 실어 보내도 브라우저가 시작한 이동이라 `Sec-Fetch-Site: none`이 되고(실측), `Target.createTarget`은 연 쪽을 줄 수 없다.
 //!
 //! 어떻게: 링크 눌림은 복사본에서 이동하지 않고(복사본 기록 `cover::copy_rec_script`가 막고 알린다) 탭을 되살린 뒤, 되살린 문서에서 같은 주소의 링크
-//! (동결 때 적은 `target`·`rel`·`referrerpolicy`가 일치하는 링크가 하나뿐일 때만)를 사용자 활성화와 함께 누른다.
+//! (동결 때 적은 `target`·`rel`·`referrerpolicy`가 일치하는 것)를 사용자 활성화와 함께 누른다. 복사본에서 누른 링크는 누른 자리로 가린다: 복사본은 동결 때의 배치라
+//! 그 자리를 품은 기록이 누른 링크다(같은 주소가 여럿이어도, `recorded_attrs`). 되살린 문서에서 같은 주소·속성의 링크가 여럿이면 어느 것이든 같은 곳으로 같은 모습으로
+//! 가므로 동결 때 자리에 가장 가까운 것을 누른다(`find_link_js`). 링크 눌림은 말없이 버리지 않는다.
 //! 그 문서가 이동을 시작하므로 Referer·Sec-Fetch-Site·Sec-Fetch-User·연 쪽, 링크의 `rel`·`referrerpolicy`·`target`과 문서의 Referer 정책은
 //! 크로미움이 스스로 정한다. 수정 키(Cmd·Ctrl·Shift)와 가운데 단추도 그대로 실어 새 탭·새 창도 크롬과 같다. 링크는 주소와 그 속성으로만 찾고
 //! 그 링크가 무엇을 하는지(이름)는 따지지 않는다. Alt(Option) 눌림(크롬은 내려받는다)은 가로채지 않는다: 스크립트가 보낸 눌림으로는 내려받지 않는다.
 //!
-//! Ambiguous rows wake only. A lost acknowledgement is not permission to retry the handler.
+//! 누른 것을 확인하지 못했으면 다시 누르지 않는다(처리기가 이미 돌았을 수 있다).
 //! - 되살린 문서에 그 링크가 나타나면(파서가 그 링크까지 읽었다) 곧바로 누른다. 본문이 늦게 오는 페이지에서는 그만큼 늦게 간다: 사용자가 진짜 페이지에서
 //!   누를 수 있는 때와 같고, 문서를 읽는 중에 다른 이동을 시작하면 그 문서의 읽기가 멈춰 링크가 내려받기·204일 때 페이지가 반쯤 읽힌 채 남는다.
 //! - 끝내 그 링크가 없으면(또는 같은 주소의 링크가 속성이 달라 그 링크가 아니면, 찾은 뒤 누르기 전에 사라졌으면): 동결 때 `target`·`rel`·`referrerpolicy`를
-//!   적어 둔 평범한 링크는 문서를 다 읽은 뒤(`interactive`), 그 밖의 링크(스크립트가 맡은 링크, 속성을 적기 전의 옛 복사본)는 자원까지 다 읽은 뒤
-//!   같은 링크를 그 문서에서 만들어 누른다. 만든 링크는 문서에 붙이지 않는다: 페이지의 눌림 처리기는 거기에 없던 링크의 눌림을 보지 않는다.
+//!   적어 둔 평범한 링크는 문서와 자원을 다 읽고 늦게 그리는 것(`LATE_RENDER`)까지 기다린 뒤 같은 링크를 그 문서에서 만들어 누른다(페이지의 링크가 먼저다:
+//!   그것을 누르면 페이지의 눌림 처리기도 본다). 스크립트가 맡은 링크는 다 읽은 뒤 `SCRIPTED_WAIT`까지 그 링크를 기다리고(SPA 머리는 load 뒤에 메뉴를 그린다),
+//!   그래도 없으면 그 주소로 만들어 누른다. 같은 문서 안의 조각 주소와 iframe 안의 링크는 만들어 누르지 않는다(아무 일도 없거나 탭을 옮긴다).
+//!   그사이 사용자가 되살린 페이지를 직접 쓰면 그만둔다. 만든 링크는 문서에 붙이지 않는다: 페이지의 눌림 처리기는 거기에 없던 링크의 눌림을 보지 않는다.
 //!   `rel`·`referrerpolicy`를 모르면 `rel=noreferrer`로 만든다(크롬이 보내지 않았을 Referer는 보내지 않는다).
 //! - 되살리지 못했으면(눌러야만 여는 양식 전송 결과, 원래 주소가 204·다운로드로 답했다, 시간 안에 오지 않았다, 양식 결과의 GET이 오류여서 복사본으로
 //!   돌아왔다) 예전처럼 복사본에서 그 링크로 간다.
@@ -46,8 +50,13 @@ use tokio::sync::broadcast::Receiver;
 
 /// 되살린 문서가 커밋되기를 기다리는 최대 시간. 넘기면 예전처럼 복사본에서 간다.
 const COMMIT_WAIT: Duration = Duration::from_secs(15);
-/// 문서를 다 읽은 뒤에도 링크가 없으면 스크립트가 늦게 그리는 것을 이만큼 더 기다린다.
-const LATE_RENDER: Duration = Duration::from_millis(600);
+/// 문서를 다 읽은 뒤에도 평범한 링크가 없으면 스크립트가 늦게 그리는 것을 이만큼 더 기다린다(그 뒤에는 적은 속성으로 만들어 누른다).
+const LATE_RENDER: Duration = Duration::from_millis(1500);
+/// 스크립트가 맡은 링크(`data-action`, `role=menuitem` …)는 문서를 다 읽은 뒤 이만큼 기다린다: SPA는 load 뒤에 데이터를 받아 메뉴를 그리는데,
+/// 보통 1~3초 안이다. 그래도 없으면 그 주소로 만들어 누른다(눌림을 버리지 않는다). 더 길면 사용자는 눌렀는데 아무 일도 없다고 느낀다.
+const SCRIPTED_WAIT: Duration = Duration::from_secs(6);
+/// 끝나지 않는 자원(오래 여는 연결 …) 때문에 `complete`에 닿지 않는 페이지: `interactive`에 이만큼 머물면 다 읽은 것으로 본다.
+const STUCK_INTERACTIVE: Duration = Duration::from_secs(8);
 /// 다 합쳐 이만큼 지나도 누르지 못했으면(양식 결과의 GET을 지켜보는 것이 끝나지 않는다 …) 더 기다리지 않고 예전처럼 간다.
 const GIVE_UP: Duration = Duration::from_secs(35);
 const POLL: Duration = Duration::from_millis(60);
@@ -103,6 +112,20 @@ pub(crate) struct Queue {
     ours: Vec<(String, Instant)>,
 }
 
+/// 되살린 문서에서 `near` 링크를 고를 때 동결 때 자리에서 이만큼(CSS px) 안의 것만 본다(`controls`의 배지 규칙과 같은 문턱).
+const NEAR_PX: f64 = 24.0;
+
+/// 눌러도 다른 문서로 가지 않는 링크인가: 같은 화면 안의 조각·빈 주소(`controls::same_page`) 또는 `javascript:`.
+fn is_local(href: &str, doc: &str) -> bool {
+    href.trim_start().to_ascii_lowercase().starts_with("javascript:") || controls::same_page(href, doc)
+}
+
+/// `href`가 `doc`과 같은 문서 안의 조각 주소인가(만들어 눌러도 페이지의 처리기 없이는 아무 일도 하지 않는다).
+/// 해시 길(`#/orders/B`)은 다른 화면이라 조각 주소가 아니다(`controls::same_page`).
+fn same_doc_fragment(href: &str, doc: &str) -> bool {
+    url::Url::parse(href).is_ok_and(|u| u.fragment().is_some()) && controls::same_page(href, doc)
+}
+
 /// 이동을 견주는 열쇠: 조각을 뺀 주소. 조각만 다른 이동은 문서를 바꾸지 않는다.
 fn nav_key(url: &str) -> String {
     match url::Url::parse(url) {
@@ -148,6 +171,13 @@ struct Press {
     /// Rectangle count of a single recorded anchor. Never relax live-page matching.
     #[serde(skip)]
     fragments: usize,
+    /// iframe 안의 링크: 되살린 페이지에서 찾지 못하면 만들어 누르지 않는다(최상위 문서에서 만든 링크는 탭을 옮긴다).
+    frame: bool,
+    /// 그 프레임 문서의 주소(`LinkRect::fu`). 되살린 페이지에 그 주소의 프레임 문서가 하나뿐이면 프레임을 자리가 아니라 이것으로 가린다.
+    fu: String,
+    /// 다른 문서로 가지 않는 링크(같은 문서 안의 조각 `#`, 빈 주소, `javascript:`): 같은 주소의 링크가 줄마다 다른 일을 한다("더 보기" 메뉴).
+    /// 되살린 페이지에서 동결 때 자리에서 `NEAR_PX` 안의 링크만 고른다(줄이 다시 정렬됐으면 가장 가까운 것이 다른 줄의 것이다).
+    near: bool,
     /// 이 화면에서만 누른다(출처·경로·질의가 같고 조각이 `/`가 든 해시 길이면 그것도 같다: `controls::same_page`와 같은 규칙).
     /// 다른 화면이면 누르지 않고 `moved`를 돌려준다.
     doc: String,
@@ -157,7 +187,7 @@ impl Press {
     fn new(c: &LinkClick, rec: Option<Recorded>, doc: &str) -> Press {
         let tgk = rec.is_some();
         let r = rec.unwrap_or_default();
-        Press { href: c.href.clone(), x: c.x, y: c.y, m: c.m, b: c.b, tgk, tgx: r.tgx, known: r.rel.is_some(), tg: r.tg, rel: r.rel.unwrap_or_default(), rp: r.rp, plain: r.plain, fragments: r.fragments, doc: doc.into() }
+        Press { href: c.href.clone(), x: c.x, y: c.y, m: c.m, b: c.b, tgk, tgx: r.tgx, known: r.rel.is_some(), tg: r.tg, rel: r.rel.unwrap_or_default(), rp: r.rp, plain: r.plain, fragments: r.fragments, frame: r.frame, fu: r.fu, near: is_local(&c.href, doc), doc: doc.into() }
     }
 
     /// 복사본 `doc`에서 그 링크를 누를 때: 복사본의 앵커는 Referer를 보내지 않게 고쳐 둔 것이라 동결 때 적은 속성으로 고르지 않는다.
@@ -197,32 +227,38 @@ struct Recorded {
     rp: String,
     plain: bool,
     fragments: usize,
+    /// 같은 출처의 iframe 안 링크였다(`LinkRect::frame`).
+    frame: bool,
+    fu: String,
 }
 
-/// A pane can move one row onto another's exact coordinates. Geometry cannot identify a repeated URL.
-fn recorded_attrs(links: &[LinkRect], href: &str, _x: f64, _y: f64) -> Option<Recorded> {
+/// 복사본에서 누른 링크가 동결 때 적은 링크 가운데 어느 것인지: 복사본은 동결 때의 배치를 그대로 보이고 기록도 그 배치에서 적었으므로
+/// 누른 자리(`x`·`y`, 문서 좌표)를 품은 기록(없으면 가장 가까운 것)이 누른 링크다. 같은 주소가 여럿이어도 모호하지 않다.
+/// 기록은 앵커 하나마다 속성을 다 적은 첫 사각형과 그 뒤의 이어진 사각형(`target`만 적는다)이다: 이어진 사각형은 그 앞의 같은 주소·`target`의 첫 사각형에 딸린다.
+/// 속성을 적기 전의 옛 기록(`target`도 없다)은 사각형마다 따로다.
+fn recorded_attrs(links: &[LinkRect], href: &str, x: f64, y: f64) -> Option<Recorded> {
     let norm = |s: &str| url::Url::parse(s).map(|u| u.to_string()).unwrap_or_else(|_| s.to_string());
     let want = norm(href);
-    let mut matches = links.iter().filter(|l| norm(&l.href) == want);
-    let l = matches.next()?;
-    // layers::extract_planes emits one complete record per DOM anchor. Later
-    // fragments keep its target but not the policy pair. Two complete records
-    // (even identical), repeated legacy rows or orphan fragments are ambiguous.
-    if l.target.is_some() && l.rel.is_none() && l.rp.is_none() { return None; }
-    let mut plain = l.plain;
-    let mut fragments = 1;
-    for part in matches {
-        if l.rel.is_none() || l.rp.is_none() || l.target.is_none() || part.target != l.target || part.new_tab != l.new_tab || part.rel.is_some() || part.rp.is_some() {
-            return None;
+    // 앵커마다 (첫 사각형, 사각형들)
+    let mut nodes: Vec<(&LinkRect, Vec<&LinkRect>)> = Vec::new();
+    for l in links.iter().filter(|l| norm(&l.href) == want) {
+        let cont = l.target.is_some() && l.rel.is_none() && l.rp.is_none();
+        match nodes.last_mut() {
+            Some((head, parts)) if cont && head.rel.is_some() && head.target == l.target => parts.push(l),
+            _ => nodes.push((l, vec![l])),
         }
-        plain &= part.plain;
-        fragments += 1;
     }
-    let (tg, tgx) = match &l.target {
+    let gap = |l: &LinkRect| (l.x - x).max(x - (l.x + l.w)).max(0.0).hypot((l.y - y).max(y - (l.y + l.h)).max(0.0));
+    let (head, parts) = nodes.iter().min_by(|a, b| {
+        let d = |n: &(&LinkRect, Vec<&LinkRect>)| n.1.iter().map(|l| gap(l)).fold(f64::INFINITY, f64::min);
+        d(a).total_cmp(&d(b))
+    })?;
+    let (tg, tgx) = match &head.target {
         Some(t) => (norm_target(t), true),
-        None => (if l.new_tab { "_blank".into() } else { String::new() }, false),
+        None => (if head.new_tab { "_blank".into() } else { String::new() }, false),
     };
-    Some(Recorded { tg, tgx, rel: l.rel.clone(), rp: l.rp.clone().unwrap_or_default(), plain, fragments })
+    // 이어진 사각형만 남은 것(첫 사각형이 잘렸다)은 `rel`·`referrerpolicy`를 모른다
+    Some(Recorded { tg, tgx, rel: head.rel.clone(), rp: head.rp.clone().unwrap_or_default(), plain: parts.iter().all(|l| l.plain), fragments: parts.len(), frame: head.frame, fu: head.fu.clone() })
 }
 
 /// 덮개 위에서 누른 링크 `c`가 이 탭이 아닌 새 탭·새 창으로 여는 눌림인가(동결 때 적은 `links`의 `target`과 수정 키·단추로 가린다: `Press::opens_elsewhere`와 같다).
@@ -244,26 +280,69 @@ fn open_how(m: u32, b: u32, tg: &str) -> (bool, bool, bool) {
     }
 }
 
-// Count actual elements across the same roots in the HTML copy, probe and dispatch.
+// 되살린 문서의 링크(`a[href]`·`area[href]`)를 모두: 열린 그림자 루트와 같은 출처의 iframe 문서 안까지. 찾기와 누르기가 같은 것을 센다.
+// `gap(a, x, y)`: 그 링크의 사각형(줄마다, 맵 영역은 그 그림 위의 영역)에서 최상위 문서 좌표 (x, y)까지의 거리(그려지지 않았으면 Infinity)
 macro_rules! anchor_tree_js {
     () => {
         r#"
   function* anchors() {
     const roots = [document];
-    for (const root of roots) for (const node of root.querySelectorAll('*')) {
+    for (let i = 0; i < roots.length; i++) for (const node of roots[i].querySelectorAll('*')) {
       if (node.shadowRoot) roots.push(node.shadowRoot);
+      if (node.localName === 'iframe' || node.localName === 'frame') { let d = null; try { d = node.contentDocument; } catch (e) {} if (d && d.documentElement) roots.push(d); }
       if ((node.localName === 'a' || node.localName === 'area') && node.hasAttribute('href')) yield node;
     }
-  }"#
+  }
+  const frameOff = (n) => {
+    let x = 0, y = 0;
+    for (let w = n.ownerDocument.defaultView; w && w !== window; ) {
+      let f = null;
+      try { f = w.frameElement; } catch (e) {}
+      if (!f) break;
+      const r = f.getBoundingClientRect();
+      x += r.left + f.clientLeft; y += r.top + f.clientTop;
+      w = f.ownerDocument.defaultView;
+    }
+    return [x, y];
+  };
+  const rectsOf = (a) => {
+    if (a.localName !== 'area') return [...a.getClientRects()].filter((r) => r.width > 0 && r.height > 0);
+    const map = a.closest('map');
+    const name = map && (map.getAttribute('name') || map.id);
+    if (!name) return [];
+    const c = (a.getAttribute('coords') || '').split(/[\s,]+/).filter(Boolean).map(Number);
+    const shape = (a.getAttribute('shape') || 'rect').toLowerCase();
+    const out = [];
+    for (const img of a.ownerDocument.querySelectorAll('img[usemap]')) {
+      if (img.getAttribute('usemap') !== '#' + name) continue;
+      const r = img.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) continue;
+      let b;
+      if (shape === 'circle' || shape === 'circ') b = [c[0] - c[2], c[1] - c[2], c[0] + c[2], c[1] + c[2]];
+      else if (shape === 'poly' || shape === 'polygon') { const xs = c.filter((_, i) => i % 2 === 0), ys = c.filter((_, i) => i % 2 === 1); b = [Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys)]; }
+      else if (shape === 'default') b = [0, 0, r.width, r.height];
+      else b = [c[0], c[1], c[2], c[3]];
+      if (b.some((v) => !isFinite(v)) || b[2] <= b[0] || b[3] <= b[1]) continue;
+      out.push(new DOMRect(r.left + b[0], r.top + b[1], b[2] - b[0], b[3] - b[1]));
+    }
+    return out;
+  };
+  const NEAR = 24;
+  const gap = (a, x, y) => {
+    const [ox, oy] = frameOff(a);
+    const px = x - scrollX - ox, py = y - scrollY - oy;
+    let d = Infinity;
+    for (const r of rectsOf(a)) d = Math.min(d, Math.hypot(Math.max(r.left - px, px - r.right, 0), Math.max(r.top - py, py - r.bottom, 0)));
+    return d;
+  };"#
     };
 }
-pub(crate) const ANCHOR_TREE_JS: &str = anchor_tree_js!();
 
-/// The probe and the dispatch must independently reject duplicate matching anchors.
-/// 동결 때 적은 속성(`target`, `rel`의 noreferrer·noopener·opener, `referrerpolicy`)이 다른 링크는 같은 주소여도 그 링크가 아니다
-/// (같은 주소의 바닥글 링크, 다른 이름의 창을 여는 링크 …): 누르면 크롬이 보내지 않았을 Referer·연 쪽을 보내거나 다른 곳에 연다.
-/// 그런 링크만 있으면 찾지 못한 것이다(적은 속성으로 만들어 누른다). `target`은 `norm_target`과 같은 꼴로 견준다(빈 값과 `_self`는 같다).
-/// `target` 값을 적기 전의 옛 복사본은 새 탭(`_blank`)으로 여는지만 견준다.
+/// 되살린 문서에서 누른 링크와 같은 것을 고른다. 같은 주소이고 동결 때 적은 속성(`target`, `rel`의 noreferrer·noopener·opener, `referrerpolicy`)이 같은 링크는
+/// 같은 곳으로 같은 모습으로 가므로 어느 것을 눌러도 같다: 그중 동결 때 자리(`o.x`·`o.y`, 스크롤은 되살릴 때 되돌린다)에 가장 가까운 것을 누른다.
+/// 그려지지 않은 링크(접힌 모바일 메뉴 …)는 그려진 것이 없을 때만 고른다. 속성이 다른 링크는 같은 주소여도 그 링크가 아니다(`unlike`):
+/// 크롬이 보내지 않았을 Referer·연 쪽을 보내거나 다른 곳에 연다. 속성을 모르는 옛 기록이면 후보끼리 속성이 같을 때만 가장 가까운 것을, 다르면 그 자리를 품은 것이
+/// 하나일 때만 그것을 누르고 아니면 모호하다(`ambiguous`). `target`은 `norm_target`과 같은 꼴로 견준다(빈 값과 `_self`는 같다).
 macro_rules! find_link_js {
     () => {
         r#"
@@ -277,9 +356,31 @@ macro_rules! find_link_js {
   };
   const agrees = (a) => (!o.tgk || (o.tgx ? ntg(a.getAttribute('target')) === o.tg : (ntg(a.getAttribute('target')) === '_blank') === (o.tg === '_blank')))
     && (!o.known || (toks(a.getAttribute('rel')) === toks(o.rel) && (a.getAttribute('referrerpolicy') || '').trim().toLowerCase() === (o.rp || '').trim().toLowerCase()));
+  const attrKey = (a) => ntg(a.getAttribute('target')) + '|' + toks(a.getAttribute('rel')) + '|' + (a.getAttribute('referrerpolicy') || '').trim().toLowerCase();
+  const shown = (a) => (a.localName === 'area' || typeof a.checkVisibility !== 'function' || a.checkVisibility({ opacityProperty: true, visibilityProperty: true })) && rectsOf(a).length > 0;
+  // 프레임 안에서 눌렀던 링크는 그 프레임의 문서 안 링크만 본다: 같은 주소의 바깥 문서 링크를 누르면 프레임이 아니라 탭이 옮겨 간다.
+  // 그 프레임은 동결 때 누른 자리(`o.x`·`o.y`)를 품은 프레임이다
+  // 그 프레임 문서의 주소(`o.fu`)를 가진 프레임 문서가 하나뿐이면 그 프레임이다(프레임 위에 줄이 끼어 자리가 밀려도): 여럿이거나 없으면 자리로 가린다
+  let sameUrl = 0;
+  if (o.fu) {
+    const roots = [document];
+    for (let i = 0; i < roots.length; i++) for (const node of roots[i].querySelectorAll('*')) {
+      if (node.shadowRoot) roots.push(node.shadowRoot);
+      if (node.localName === 'iframe' || node.localName === 'frame') { let d = null; try { d = node.contentDocument; } catch (e) {} if (d && d.documentElement) { roots.push(d); if (d.URL === o.fu) sameUrl++; } }
+    }
+  }
+  const inRecordedFrame = (a) => {
+    if (a.ownerDocument === document) return false;
+    if (sameUrl === 1) return a.ownerDocument.URL === o.fu;
+    const [ox, oy] = frameOff(a), w = a.ownerDocument.defaultView;
+    const px = o.x - scrollX - ox, py = o.y - scrollY - oy;
+    return !!w && px >= -2 && py >= -2 && px <= w.innerWidth + 2 && py <= w.innerHeight + 2;
+  };
   let el = null, ambiguous = false, unlike = 0, fragments = 0;
+  const seen = [], unseen = [];
   for (const a of anchors()) {
     if (a.href !== want) continue;
+    if (o.frame && !inRecordedFrame(a)) continue;
     // A held image draws one .l per rectangle. Verify every fragment, then
     // leave el null to dispatch once on a detached no-referrer anchor.
     if (o.wrapped) {
@@ -290,8 +391,19 @@ macro_rules! find_link_js {
       continue;
     }
     if (!agrees(a)) { unlike++; continue; }
-    if (el) { ambiguous = true; break; }
-    el = a;
+    (shown(a) ? seen : unseen).push(a);
+  }
+  let pool = seen.length ? seen : unseen;
+  let far = false;
+  const d = new Map();
+  if (!o.wrapped && pool.length) {
+    for (const a of pool) d.set(a, gap(a, o.x, o.y));
+    pool.sort((p, q) => d.get(p) - d.get(q));
+    if (o.near) { pool = pool.filter((a) => d.get(a) <= NEAR); far = pool.length === 0; }
+  }
+  if (!o.wrapped && pool.length) {
+    if ((o.known && o.tgx) || pool.every((a) => attrKey(a) === attrKey(pool[0]))) el = pool[0];
+    else { const at = pool.filter((a) => d.get(a) <= 2); if (at.length === 1) el = at[0]; else ambiguous = true; }
   }
   if (o.wrapped && fragments !== o.wrapped) ambiguous = true;"#
     };
@@ -301,7 +413,7 @@ macro_rules! find_link_js {
 const LINK_PROBE: &str = concat!(
     "((o) => { if (document.readyState === 'loading') return { at: location.href, ready: 'loading' };",
     anchor_tree_js!(), find_link_js!(),
-    "\n  return { at: location.href, ready: document.readyState, found: !!el, ambiguous, unlike };\n})"
+    "\n  return { at: location.href, ready: document.readyState, found: !!el, ambiguous, unlike, far };\n})"
 );
 
 /// 그 링크를 누른다(사용자 활성화와 함께 부른다: `page::call_top_as_user`). 지금 화면이 `o.doc`이 아니면 누르지 않고 `moved`를 돌려준다
@@ -316,6 +428,7 @@ const LINK_PROBE: &str = concat!(
 /// 돌려주는 값: `live`(그 문서의 링크를 눌렀다), `live-prevented`(가운데 단추: 페이지가 `auxclick`을 막아 열지 않았다), `made`(만들어 눌렀다), `moved`.
 const LINK_CLICK: &str = concat!(
     "((o) => {",
+    deep_js!(),
     r#"
   const route = (u) => (u.hash.includes('/') ? u.hash : '');
   const samePage = (x, y) => {
@@ -324,7 +437,7 @@ const LINK_CLICK: &str = concat!(
   if (o.doc && !samePage(location.href, o.doc)) return 'moved';"#,
     anchor_tree_js!(), find_link_js!(),
     r#"
-  if (ambiguous || document.readyState === 'loading' || (!el && !o.plain)) return 'unconfirmed';
+  if (ambiguous || document.readyState === 'loading' || (!el && ((!o.plain && !o.force) || o.frame)) || far) return 'unconfirmed';
   const r = el ? el.getBoundingClientRect() : null;
   const init = (buttons) => ({ bubbles: true, cancelable: true, composed: true, view: window, detail: 1, button: o.b, buttons,
     clientX: r ? r.left + r.width / 2 : 0, clientY: r ? r.top + r.height / 2 : 0,
@@ -346,6 +459,23 @@ const LINK_CLICK: &str = concat!(
     loose(null).dispatchEvent(new MouseEvent('click', init(0)));
     return 'made';
   }
+  // 뒤의 새 탭으로 여는 눌림(가운데 단추, Cmd·Ctrl): 크로미움은 스크립트가 보낸 눌림으로는 새 탭을 뒤에 열지 않는다(앞으로 연다).
+  // 그 링크가 화면에서 그 자리의 맨 위에 보이면 그 자리를 알려 컨트롤러가 진짜 눌림을 보낸다(`trusted_press`): 크롬의 눌림과 같다
+  if (o.trusted && el.ownerDocument === document) {
+    const q = [...el.getClientRects()].find((q) => q.width > 0 && q.height > 0);
+    if (q) {
+      const x = q.left + Math.min(q.width / 2, 40), y = q.top + q.height / 2;
+      const s = globalThis.__trCover, on = !!(s && s.see && s.see(true));
+      let t = null;
+      try { if (x >= 1 && y >= 1 && x < innerWidth - 1 && y < innerHeight - 1) t = deepAt(x, y); } finally { if (on) s.see(false); }
+      if (t && holds(el, t)) {
+        globalThis.__trAux = null;
+        if (o.b === 1) addEventListener('auxclick', (e) => { if (e.isTrusted) globalThis.__trAux = e.defaultPrevented; }, { once: true });
+        globalThis.__trPressEl = el;
+        return { at: [x, y] };
+      }
+    }
+  }
   el.dispatchEvent(new MouseEvent('mousedown', init(o.b === 1 ? 4 : 1)));
   el.dispatchEvent(new MouseEvent('mouseup', init(0)));
   if (o.b === 1) {
@@ -358,7 +488,34 @@ const LINK_CLICK: &str = concat!(
 })"#
 );
 
+/// 덮개가 진짜 마우스 눌림을 막지 않고 눌림 판정에서 비켜서게 하거나(`on`) 되돌린다(`cover::cover_script`의 `st.pass`·`st.see`). 덮개가 없으면 할 일이 없다.
+pub(crate) const POINTER_PASS: &str = "((on) => { const s = globalThis.__trCover; if (s && s.live) { s.pass = !!on; if (s.see) s.see(!!on); } return true; })";
+
+/// 진짜 마우스를 그 자리(`x`, `y`)로 옮긴 뒤에도 눌릴 요소(`__trPressEl`: 누르려고 맨 위에 보이는 것을 확인한 링크·iframe)가 그 자리의 맨 위인가.
+/// 마우스를 올리면 열리는 메뉴·겹침 판이 그 자리를 덮어 눌림이 다른 요소로 가는 것을 막는다. 덮개는 이미 비켜서 있다(`POINTER_PASS`): 여기서 다시 켜고 끄지 않는다.
+pub(crate) const PRESS_STILL: &str = concat!(
+    "((x, y) => {",
+    deep_js!(),
+    r#"
+  const el = globalThis.__trPressEl;
+  globalThis.__trPressEl = null;
+  if (!el || !el.isConnected) return false;
+  const t = deepAt(x, y);
+  return !!t && holds(el, t);
+})"#
+);
+
 impl Inner {
+    /// 진짜 마우스를 `(x, y)`로 옮긴 뒤 눌러도 되는지(`PRESS_STILL`). 아니면 까닭을 적는다.
+    pub(crate) async fn press_still(&self, tab: &str, session: &str, x: f64, y: f64, what: &str) -> bool {
+        let r = page::call_top(&self.cdp, session, tab, PRESS_STILL, &[json!(x), json!(y)]).await;
+        let still = r.ok().and_then(|v| v.as_bool()) == Some(true);
+        if !still {
+            crate::trace::log(format!("{tab}: {what} not pressed: after the mouse moved there another element was on top of the spot"));
+        }
+        still
+    }
+
     /// 복사본(또는 그 위의 덮개)에서 링크를 눌렀다: 탭을 되살려 되살린 문서에서 그 링크를 누른다(모듈 설명). 바로 돌아온다.
     /// 그 탭에서 앞서 누른 링크를 아직 누르는 중이면 그 뒤에 줄 선다(누른 차례대로 한 번씩 누른다).
     pub(crate) fn copy_link(self: &Arc<Self>, tab: &str, click: LinkClick) {
@@ -570,7 +727,9 @@ impl Inner {
             return None;
         };
         let on_copy = user_moved.is_none() && self.st.lock().unwrap().frozen.get(tab).is_some_and(|f| Some(&f.copy) == copy.as_ref());
-        if !press.tgk || orig.is_empty() {
+        // 동결 때 적지 않은 링크(HTML 복사본의 기록 밖 링크)도 누른다: 주소로 찾고, 속성은 되살린 페이지의 후보끼리 견준다(`find_link_js`)
+        if orig.is_empty() {
+            crate::trace::log(format!("link {tab}: {what}: no original address for the copy: {}", if on_copy { "reviving only, the click is not pressed" } else { "the click is dropped" }));
             if on_copy && !self.post_held(tab) {
                 let _ = self.user_revive(tab).await;
             }
@@ -593,6 +752,8 @@ impl Inner {
         // 되살린 문서(링크가 있던 문서)를 처음 본 때, 그 문서를 다 읽은 것을 처음 본 때
         let mut live_since: Option<Instant> = None;
         let mut complete_at: Option<Instant> = None;
+        // 링크가 있던 문서가 아닌 곳을 이미 한 번 봤다
+        let mut elsewhere_seen = false;
         loop {
             if !self.link_alive(tab) {
                 crate::trace::log(format!("link {tab}: the tab closed before the link was pressed"));
@@ -604,12 +765,15 @@ impl Inner {
                 return None;
             }
             if t0.elapsed() > GIVE_UP {
-                if live_since.is_some() { return None; }
+                if live_since.is_some() {
+                    crate::trace::log(format!("link {tab}: {what}: the link never appeared on the live page in time: not pressed"));
+                    return None;
+                }
                 crate::trace::log(format!("link {tab}: {what}: the live page could not be used in time: trying fallback"));
                 return self.link_fallback(tab, &session, &press, copy.as_deref()).await;
             }
-            let at = match page::metrics(&self.cdp, &session, tab).await {
-                Ok(m) => m.href,
+            let (at, acted) = match page::metrics(&self.cdp, &session, tab).await {
+                Ok(m) => (m.href, m.user_acted),
                 Err(_) => {
                     tokio::time::sleep(POLL).await;
                     continue;
@@ -651,9 +815,15 @@ impl Inner {
                 tokio::time::sleep(POLL).await;
                 continue;
             }
-            // 링크가 있던 화면인가: 해시 길(`#/orders/A`)이 다르면 다른 화면이다(`controls::same_page`). 사용자의 이동은 위에서 걸렀다:
-            // 여기서 다른 화면이면 되살림이 다른 곳에 닿은 것이다(리다이렉트, 오류 화면, 페이지가 고른 다른 해시 길)
+            // 링크가 있던 화면인가: 해시 길(`#/orders/A`)이 다르면 다른 화면이다(`controls::same_page`). 사용자의 이동은 위에서 거른다:
+            // 여기서 다른 화면이면 되살림이 다른 곳에 닿은 것이다(리다이렉트, 오류 화면, 페이지가 고른 다른 해시 길).
+            // 다만 이 주소는 그 이동의 시작 알림보다 먼저 볼 수 있다(알림은 이벤트 작업이 따로 센다: `link_nav_started`): 처음 보면 한 차례 쉬고 위에서 다시 거른다
             if !controls::same_page(&orig, &at) {
+                if !elsewhere_seen {
+                    elsewhere_seen = true;
+                    tokio::time::sleep(POLL).await;
+                    continue;
+                }
                 crate::trace::log(format!(
                     "link {tab}: {what}: the tab is at another document instead of the page the link was on (a redirect, an error page or another navigation): trying fallback"
                 ));
@@ -664,11 +834,19 @@ impl Inner {
                 tokio::time::sleep(POLL).await;
                 continue;
             }
+            // 늦게 그려지는 링크를 기다리는 동안 사용자가 되살린 페이지를 직접 썼다: 그 위에 옛 눌림을 보태지 않는다(새 탭으로 여는 눌림은 연다)
+            if acted && !press.opens_elsewhere() {
+                crate::trace::log(format!("link {tab}: {what}: the user used the live page before the link appeared: the same-tab click is dropped"));
+                return None;
+            }
             let t1 = *live_since.get_or_insert_with(Instant::now);
-            let arg = serde_json::to_value(&press).unwrap_or(Value::Null);
-            // 되살린 문서에 그 링크가 나타나기를(또는 문서를 다 읽기를) 기다린다
-            // A parsed anchor can still acquire a duplicate before interactive.
-            // Probe until GIVE_UP; never attempt dispatch merely because time passed.
+            let mut arg = serde_json::to_value(&press).unwrap_or(Value::Null);
+            // 되살린 문서에 그 링크가 나타나기를 기다린다. 페이지의 링크를 누르는 것이 먼저다(페이지의 눌림 처리기도 그 눌림을 본다):
+            // 평범한 링크는 문서와 자원을 다 읽고 늦게 그리는 것(`LATE_RENDER`)까지 기다린 뒤에야 동결 때 적은 속성으로 만들어 누른다.
+            // 스크립트가 맡은 링크는 다 읽은 뒤 `SCRIPTED_WAIT`까지 기다리고, 그래도 없으면 그 주소로 만들어 누른다(눌림을 버리지 않는다).
+            // 다만 같은 문서 안의 조각 주소는 페이지의 처리기 없이는 아무 일도 하지 않으니 만들어 누르지 않는다.
+            // 문서를 읽는 중에는 누르지 않는다: 문서가 시작한 이동은 그 문서의 읽기를 멈추므로, 그 링크가 내려받기·204여서 새 문서가 오지 않으면
+            // 되살린 페이지가 반쯤 읽힌 채 남는다.
             {
                 let p = match page::call_top(&self.cdp, &session, tab, LINK_PROBE, &[arg.clone()]).await {
                     Ok(p) => p,
@@ -682,20 +860,48 @@ impl Inner {
                 if !pat.is_empty() && !controls::same_page(&orig, pat) {
                     continue;
                 }
-                // 동결 때 속성을 적어 둔 평범한 링크는 문서를 다 읽으면(`interactive`: Referer 정책 `<meta name=referrer>`까지 읽었다) 그 링크를 더 기다리지 않고
-                // 만들어 누른다: 같은 문서에서 같은 속성의 링크를 누른 것이라 크롬이 보내는 요청과 같다(스크립트가 늦게 그리는 링크를 기다리지 않는다).
-                // 문서를 읽는 중에는 만들어 누르지 않는다: 문서가 시작한 이동은 그 문서의 읽기를 멈추므로, 그 링크가 내려받기·204여서 새 문서가 오지 않으면
-                // 되살린 페이지가 반쯤 읽힌 채 남는다(사용자는 아직 그려지지 않은 링크를 누를 수 없다. 그 페이지의 링크가 나타나면 그것을 누른다).
-                // 스크립트가 맡은 링크나 속성을 모르는 링크는 문서와 그 자원을 다 읽을 때까지 그 페이지의 링크를 기다린다(페이지의 처리기가 그 눌림을 받아야 한다)
                 let found = p.get("found").and_then(Value::as_bool) == Some(true);
                 let ready = p.get("ready").and_then(Value::as_str).unwrap_or("loading");
-                if p["ambiguous"] == true {
-                    return None;
+                // 다 읽었다: `complete`, 또는 끝나지 않는 자원이 있어 `interactive`에 오래 머문다
+                if ready == "complete" || (ready == "interactive" && t1.elapsed() >= STUCK_INTERACTIVE) {
+                    complete_at.get_or_insert_with(Instant::now);
                 }
-                let go = ((found || (press.known && press.plain)) && ready != "loading") || (ready == "complete" && complete_at.get_or_insert_with(Instant::now).elapsed() >= LATE_RENDER);
-                if !go {
+                let settled = complete_at.map(|t| t.elapsed());
+                // 같은 주소지만 속성이 서로 다른 링크들이 있고 자리로도 가를 수 없다: 어느 것을 눌렀는지 모른다. 페이지가 아직 그리는 중이면 풀릴 수 있어 더 본다
+                if p["ambiguous"] == true {
+                    if settled.is_some_and(|t| t >= LATE_RENDER) {
+                        crate::trace::log(format!("link {tab}: {what}: the live page shows links to that address with different attributes and the spot does not tell them apart: not pressed"));
+                        return None;
+                    }
                     tokio::time::sleep(POLL).await;
                     continue;
+                }
+                // 다른 문서로 가지 않는 링크가 동결 때 자리 가까이에 없다(줄이 다시 정렬됐거나 아직 그리는 중이다): 다른 줄의 것을 누르지 않는다.
+                // 아직 자리를 잡는 중(불러오는 표시가 자리를 밀고 있다)일 수 있어 스크립트가 맡은 링크와 같이 `SCRIPTED_WAIT`까지 본다
+                if p["far"] == true {
+                    if settled.is_some_and(|t| t >= SCRIPTED_WAIT) {
+                        crate::trace::log(format!("link {tab}: {what}: the link does not leave the page and none of its twins on the live page is near where it was: not pressed"));
+                        return None;
+                    }
+                    tokio::time::sleep(POLL).await;
+                    continue;
+                }
+                let made = !found && settled.is_some_and(|t| t >= if press.plain { LATE_RENDER } else { SCRIPTED_WAIT });
+                if made && press.frame {
+                    crate::trace::log(format!("link {tab}: {what}: the link in a frame is not on the live page: not pressed (a link made in the top document would move the tab, not the frame)"));
+                    return None;
+                }
+                if !(found && ready != "loading") && !made {
+                    tokio::time::sleep(POLL).await;
+                    continue;
+                }
+                if made && !press.plain {
+                    if same_doc_fragment(&press.href, &orig) {
+                        crate::trace::log(format!("link {tab}: {what}: the scripted link never appeared on the live page and its address is a spot in the same page: not pressed"));
+                        return None;
+                    }
+                    crate::trace::log(format!("link {tab}: {what}: the scripted link never appeared on the live page: opening its address"));
+                    arg["force"] = json!(true);
                 }
                 if !found && p.get("unlike").and_then(Value::as_u64).is_some_and(|n| n > 0) {
                     crate::trace::log(format!("link {tab}: the live page has the address only on links unlike the one pressed: making it with the recorded attributes"));
@@ -704,7 +910,12 @@ impl Inner {
             self.link_ours(tab, &press.href);
             // 그 눌림으로 이 탭에서 이동이 시작되는지 본다(`go_link`): 새 탭으로 여는 링크여도 페이지의 처리기가 이 탭을 옮길 수 있다. 누르기 전부터 받는다
             let rx = Some(self.cdp.subscribe());
+            arg["trusted"] = json!(open_how(press.m, press.b, &press.tg).1);
             let r = page::call_top_as_user(&self.cdp, &session, tab, LINK_CLICK, &[arg]).await;
+            let r = match r {
+                Ok(v) if v.get("at").is_some() => Ok(json!(self.trusted_press(tab, &session, &v["at"], &press).await)),
+                r => r,
+            };
             match r.as_ref().ok().and_then(Value::as_str) {
                 Some("moved") => {
                     crate::trace::log(format!("link {tab}: another document came just before the press: looking again"));
@@ -715,9 +926,40 @@ impl Inner {
                     return rx;
                 }
                 // Navigation can destroy the context after the handler ran. Never dispatch twice.
-                _ => return None,
+                other => {
+                    crate::trace::log(format!("link {tab}: {what}: the press on the live page was not confirmed ({}): not retried", other.unwrap_or("no reply")));
+                    return None;
+                }
             }
         }
+    }
+
+    /// 뒤의 새 탭으로 여는 링크 눌림(가운데 단추, Cmd·Ctrl)을 되살린 페이지의 그 자리(`at`, 뷰포트 좌표: `LINK_CLICK`이 그 링크가 맨 위에 보이는 것을 확인했다)에
+    /// 진짜 마우스 눌림으로 보낸다. 크롬이 사용자의 눌림에 하는 그대로다: 새 탭은 뒤에 열리고(스크립트가 보낸 눌림은 앞에 연다), Referer·연 쪽·`auxclick`도 같다.
+    /// 그동안 덮개는 진짜 눌림을 막지 않고 눌림 판정에서 비켜선다(`POINTER_PASS`). 돌려주는 값은 `LINK_CLICK`과 같다(`live`, 페이지가 `auxclick`을 막았으면 `live-prevented`).
+    async fn trusted_press(&self, tab: &str, session: &str, at: &Value, press: &Press) -> &'static str {
+        let (Some(x), Some(y)) = (at[0].as_f64(), at[1].as_f64()) else { return "unconfirmed" };
+        // 수정 키: 복사본의 비트(Shift 1, Ctrl 2, Alt 4, Meta 8) → CDP(Alt 1, Ctrl 2, Meta 4, Shift 8)
+        let m = press.m;
+        let mods = (m & 4 != 0) as u32 | ((m & 2 != 0) as u32) << 1 | ((m & 8 != 0) as u32) << 2 | ((m & 1 != 0) as u32) << 3;
+        let (button, buttons) = if press.b == 1 { ("middle", 4) } else { ("left", 1) };
+        let _ = page::call_top(&self.cdp, session, tab, POINTER_PASS, &[json!(true)]).await;
+        let mut ok = true;
+        for (t, b, n) in [("mouseMoved", "none", 0), ("mousePressed", button, buttons), ("mouseReleased", button, 0)] {
+            let p = json!({ "type": t, "x": x, "y": y, "button": b, "buttons": n, "clickCount": if t == "mouseMoved" { 0 } else { 1 }, "modifiers": mods });
+            ok &= self.cdp.page(session, "Input.dispatchMouseEvent", p).await.is_ok();
+            // 마우스를 올리면 메뉴·겹침 판이 열려 그 자리를 덮을 수 있다: 그러면 눌리기 전에 그만둔다(다른 방법으로 누르지 않는다)
+            if t == "mouseMoved" && !self.press_still(tab, session, x, y, "the link").await {
+                ok = false;
+                break;
+            }
+        }
+        let _ = page::call_top(&self.cdp, session, tab, POINTER_PASS, &[json!(false)]).await;
+        if !ok {
+            return "unconfirmed";
+        }
+        let prevented = page::eval_top(&self.cdp, session, tab, "globalThis.__trAux === true").await.ok().and_then(|v| v.as_bool()) == Some(true);
+        if prevented { "live-prevented" } else { "live" }
     }
 
     /// 예전처럼 복사본 `at`에서 그 링크로 간다: 복사본의 그 앵커(없으면 Referer를 보내지 않는 같은 링크)를 사용자 활성화와 함께 누른다.
@@ -782,19 +1024,32 @@ mod tests {
     /// 동결 때 적은 링크. `rel`을 적은 복사본은 `target`도 적었다(`_blank`이거나 없음), 옛 복사본(`rel` 없음)은 둘 다 없다.
     fn link(href: &str, x: f64, new_tab: bool, rel: Option<&str>, rp: Option<&str>) -> LinkRect {
         let target = rel.map(|_| if new_tab { "_blank".to_string() } else { String::new() });
-        LinkRect { x, y: 10.0, w: 20.0, h: 10.0, href: href.into(), new_tab, plain: true, rel: rel.map(String::from), rp: rp.map(String::from), target }
+        LinkRect { x, y: 10.0, w: 20.0, h: 10.0, href: href.into(), new_tab, plain: true, rel: rel.map(String::from), rp: rp.map(String::from), target, frame: false, fu: String::new(), title: String::new() }
     }
 
     #[test]
-    fn even_an_exact_coordinate_cannot_prove_which_duplicate_row_was_clicked() {
+    fn links_that_stay_on_the_page_are_picked_only_near_their_recorded_spot() {
+        let doc = "https://a.com/list";
+        for (href, local) in [("https://a.com/list#", true), ("https://a.com/list", true), ("javascript:void(0)", true), ("https://a.com/list?page=2", false), ("https://a.com/other", false), ("https://a.com/list#/orders/B", false)] {
+            assert_eq!(is_local(href, doc), local, "{href}");
+        }
+        let click = LinkClick { href: "https://a.com/list#".into(), x: 10.0, y: 20.0, m: 0, b: 0 };
+        assert_eq!(json!(Press::new(&click, None, doc))["near"], true);
+        assert_eq!(json!(Press::new(&LinkClick { href: "https://a.com/x".into(), ..click }, None, doc))["near"], false);
+    }
+
+    #[test]
+    fn the_spot_clicked_on_the_copy_picks_which_duplicate_row_was_clicked() {
         let links = [
             link("https://a.com/x", 0.0, false, Some("noreferrer"), Some("")),
             link("https://a.com/x", 500.0, true, Some("opener"), Some("unsafe-url")),
             link("https://a.com/y", 495.0, false, Some(""), Some("")),
         ];
-        let rec = |tg: &str, rel: &str, rp: &str| Some(Recorded { tg: tg.into(), tgx: true, rel: Some(rel.into()), rp: rp.into(), plain: true, fragments: 1 });
-        assert_eq!(recorded_attrs(&links, "https://a.com/x", 510.0, 15.0), None);
-        assert_eq!(recorded_attrs(&links, "https://a.com/x", 10.0, 15.0), None);
+        let rec = |tg: &str, rel: &str, rp: &str| Some(Recorded { tg: tg.into(), tgx: true, rel: Some(rel.into()), rp: rp.into(), plain: true, fragments: 1, frame: false, fu: String::new() });
+        assert_eq!(recorded_attrs(&links, "https://a.com/x", 510.0, 15.0), rec("_blank", "opener", "unsafe-url"));
+        assert_eq!(recorded_attrs(&links, "https://a.com/x", 10.0, 15.0), rec("", "noreferrer", ""));
+        // 품은 것이 없으면 가장 가까운 것
+        assert_eq!(recorded_attrs(&links, "https://a.com/x", 300.0, 15.0), rec("_blank", "opener", "unsafe-url"));
         assert_eq!(recorded_attrs(&links, "https://a.com/y", 505.0, 15.0), rec("", "", ""));
         // 주소는 같은 꼴로 견준다(호스트의 대소문자, 빈 경로)
         assert_eq!(recorded_attrs(&[link("https://a.com/", 0.0, false, Some(""), None)], "https://A.com", 0.0, 0.0), rec("", "", ""));
@@ -805,7 +1060,7 @@ mod tests {
     }
 
     #[test]
-    fn wrapped_anchor_survives_storage_but_a_second_node_at_the_same_point_does_not() {
+    fn wrapped_anchor_survives_storage_and_keeps_its_fragments() {
         use crate::layers::{Snapshot, extract};
         let href = "https://a.com/x";
         let rows = |second: bool| {
@@ -838,15 +1093,16 @@ mod tests {
         let mut scripted = wrapped.clone();
         scripted[1].plain = false;
         assert!(Press::new(&click, recorded_attrs(&scripted, href, click.x, click.y), orig).copy_arg(base, Some("c1"), &held).is_none());
-        assert!(recorded_attrs(&wrapped[1..], href, 10.0, 25.0).is_none());
-        assert!(recorded_attrs(&rows(true), href, 10.0, 25.0).is_none());
+        // 첫 사각형이 없는 이어진 사각형은 `rel`·`referrerpolicy`를 모른다. 같은 자리의 두 앵커는 각자의 기록이다
+        assert_eq!(recorded_attrs(&wrapped[1..], href, 10.0, 25.0).map(|r| (r.rel, r.fragments)), Some((None, 1)));
+        assert_eq!(recorded_attrs(&rows(true), href, 10.0, 25.0).map(|r| r.fragments), Some(2));
     }
 
     #[test]
     fn links_of_old_copies_keep_their_new_tab_but_not_rel() {
         // 속성을 적기 전의 복사본: 새 탭 링크였는지는 안다(만들어 누를 때 새 탭으로 연다). rel·referrerpolicy는 모른다(Referer를 보내지 않는다)
         let old = recorded_attrs(&[link("https://a.com/x", 0.0, true, None, None)], "https://a.com/x", 0.0, 0.0);
-        assert_eq!(old, Some(Recorded { tg: "_blank".into(), tgx: false, rel: None, rp: String::new(), plain: true, fragments: 1 }));
+        assert_eq!(old, Some(Recorded { tg: "_blank".into(), tgx: false, rel: None, rp: String::new(), plain: true, fragments: 1, frame: false, fu: String::new() }));
         let c = LinkClick { href: "https://a.com/x".into(), x: 0.0, y: 0.0, m: 0, b: 0 };
         let p = Press::new(&c, old, "https://a.com/");
         assert!(p.tgk && !p.tgx && !p.known && p.tg == "_blank", "{p:?}");
@@ -855,7 +1111,7 @@ mod tests {
         let p = Press::new(&c, None, "https://a.com/");
         assert!(!p.tgk && !p.tgx && !p.known && p.tg.is_empty(), "{p:?}");
         // 복사본에서 누를 때는 적은 속성으로 고르지 않고 그 복사본에서만 누른다
-        let p = Press::new(&c, Some(Recorded { tg: "_blank".into(), tgx: true, rel: Some("opener".into()), rp: String::new(), plain: true, fragments: 1 }), "https://a.com/");
+        let p = Press::new(&c, Some(Recorded { tg: "_blank".into(), tgx: true, rel: Some("opener".into()), rp: String::new(), plain: true, fragments: 1, frame: false, fu: String::new() }), "https://a.com/");
         let q = p.on_copy("http://tabripple.invalid/f/1");
         assert!(!q.tgk && !q.tgx && !q.known && q.tg == "_blank" && q.doc == "http://tabripple.invalid/f/1", "{q:?}");
     }
@@ -887,7 +1143,7 @@ mod tests {
     #[test]
     fn only_clicks_that_open_another_tab_survive_a_user_navigation() {
         let c = |m, b| LinkClick { href: "https://a.com/x".into(), x: 0.0, y: 0.0, m, b };
-        let rec = |tg: &str| Some(Recorded { tg: tg.into(), tgx: true, rel: Some(String::new()), rp: String::new(), plain: true, fragments: 1 });
+        let rec = |tg: &str| Some(Recorded { tg: tg.into(), tgx: true, rel: Some(String::new()), rp: String::new(), plain: true, fragments: 1, frame: false, fu: String::new() });
         assert!(!Press::new(&c(0, 0), rec(""), "https://a.com/").opens_elsewhere());
         assert!(Press::new(&c(0, 0), rec("_blank"), "https://a.com/").opens_elsewhere());
         assert!(Press::new(&c(8, 0), rec(""), "https://a.com/").opens_elsewhere());

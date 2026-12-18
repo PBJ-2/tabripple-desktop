@@ -8,7 +8,9 @@ use crate::site::SiteEvent;
 use crate::tabs::TabTable;
 use crate::util::now_ms;
 use serde_json::{Value, json};
+use futures_util::future::BoxFuture;
 use std::collections::HashMap;
+use std::future::Future;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::Duration;
@@ -89,7 +91,8 @@ impl Inner {
     /// 크로미움이 아는 페이지 대상과 탭 표를 맞춘다: 표에 없는 페이지 대상은 모두 올린다(올리면 붙이기까지 이어진다).
     /// 대상 발견 이벤트가 유실됐거나 앱이 켜지는 동안 크로미움이 스스로 만든 창·탭(예전에는 크로미움의 자체 세션 복원)이 있어도 컨트롤러가 모르는 탭이 남지 않게 한다.
     /// 모르는 탭은 동결도 세션 저장도 에이전트 목록도 지나쳐 버린다. 이미 아는 탭은 건드리지 않는다. 올린 개수.
-    pub(crate) async fn reconcile_targets(self: &Arc<Self>) -> usize {
+    /// `first`: 주기 작업이 이번에 이미 읽은 대상 목록(`all_targets`). 없으면 읽는다.
+    pub(crate) async fn reconcile_targets(self: &Arc<Self>, first: Option<&[Value]>) -> usize {
         let missed = |infos: &[Value]| -> Vec<Value> {
             let mut st = self.st.lock().unwrap();
             let now = now_ms();
@@ -97,8 +100,13 @@ impl Inner {
             pick_missed(infos, |id| st.tabs.contains(id), |id| st.recently_gone.contains_key(id))
         };
         let list = || async { self.cdp.browser("Target.getTargets", json!({})).await.ok().and_then(|r| r.get("targetInfos").and_then(Value::as_array).cloned()) };
-        let Some(first) = list().await else { return 0 };
-        let first = missed(&first);
+        let first = match first {
+            Some(f) => missed(f),
+            None => match list().await {
+                Some(f) => missed(&f),
+                None => return 0,
+            },
+        };
         if first.is_empty() {
             return 0;
         }
@@ -117,6 +125,12 @@ impl Inner {
             self.on_target_info(i);
         }
         still.len()
+    }
+
+    /// 크로미움의 대상 목록 전부(페이지·탭 대상 등). 읽지 못하면 None.
+    async fn all_targets(&self) -> Option<Vec<Value>> {
+        let r = tokio::time::timeout(Duration::from_secs(3), self.cdp.browser("Target.getTargets", json!({ "filter": [{}] }))).await.ok()?.ok()?;
+        r.get("targetInfos").and_then(Value::as_array).cloned()
     }
 
     pub(crate) fn spawn_events(self: Arc<Self>, mut rx: broadcast::Receiver<Event>) -> JoinHandle<()> {
@@ -200,15 +214,23 @@ impl Inner {
             tick(self.clone(), true, |me| {
                 Box::pin(async move {
                     let st = me.settings();
+                    // 대상 목록(페이지·탭 대상 모두)은 주기마다 한 번 읽어 대상 맞추기·핀·제목이 함께 쓴다
+                    let all = me.all_targets().await;
                     // 컨트롤러가 모르는 페이지가 남지 않게 크로미움의 대상 목록과 맞춘다
-                    let _ = tokio::time::timeout(Duration::from_secs(3), me.reconcile_targets()).await;
+                    let adopted = tokio::time::timeout(Duration::from_secs(3), me.reconcile_targets(all.as_deref())).await.unwrap_or(0);
+                    // 올린 페이지가 있으면 대상 맞추기가 잠시 쉬었다: 핀·제목은 새로 읽은 목록으로 맞춘다
+                    let all = if adopted > 0 { me.all_targets().await } else { all };
                     // 탭 줄 자리는 세션을 저장할 때도 쓴다
                     if st.auto || st.restore_session {
-                        let _ = tokio::time::timeout(Duration::from_secs(3), me.refresh_pins()).await;
+                        if let Some(all) = &all {
+                            me.apply_pins(all);
+                        }
                         let _ = tokio::time::timeout(Duration::from_secs(3), me.refresh_windows()).await;
                     }
                     if st.auto || st.restore_session || st.detect_live_apps {
-                        let _ = tokio::time::timeout(Duration::from_secs(3), me.refresh_titles()).await;
+                        if let Some(all) = &all {
+                            let _ = tokio::time::timeout(Duration::from_secs(3), me.apply_titles(all)).await;
+                        }
                     }
                     // 문맥을 아직 모르는 탭은 알아낼 때까지 다시 알아본다
                     let _ = tokio::time::timeout(Duration::from_secs(3), me.retry_contexts()).await;
@@ -594,7 +616,7 @@ impl Inner {
         let (Some(id), url) = (s(info, "/targetId"), s(info, "/url").unwrap_or("")) else { return };
         // 동결 화면의 탭 줄 제목에 붙은 표지는 여기서 벗긴다: 탭 표 아래의 모든 읽는 곳(세션·보관함·목록·검색)은 원래 제목만 본다
         let title = crate::frozen_mark::tab_title(self.base(), url, s(info, "/title").unwrap_or(""));
-        let (is_new, took_over, left, live_signal, verify, guessed) = {
+        let (is_new, took_over, left, live_signal, verify, guessed, left_devtools) = {
             let mut st = self.st.lock().unwrap();
             // 크로미움이 버린 탭의 새 화면이면 옛 탭의 상태를 옮겨 온다. 그러면 새 탭이 아니라 같은 탭이다
             let took_over = self.take_over(&mut st, id, url);
@@ -602,6 +624,8 @@ impl Inner {
             let live_signal = crate::focus::watch_target(&mut st, self.base(), id, url, title, now_ms());
             // 주소나 제목이 바뀌면 뒤로/앞으로 가기 기록을 다시 읽는다(`history`)
             let changed = st.tabs.get(id).is_none_or(|t| t.url != url || t.title != title);
+            // 개발자 도구 화면으로 처음 보였던 대상이 일반 주소로 이동했다: 붙이지 않고 둔 탭이므로 5초 뒤 재시도(`retry_attach`)를 기다리지 않고 바로 붙인다
+            let was_devtools = st.tabs.get(id).is_some_and(|t| crate::tabs::is_devtools_url(&t.url));
             let is_new = st.tabs.upsert(id, url, title, s(info, "/openerId"), now_ms());
             if changed {
                 st.history_dirty.insert(id.to_string());
@@ -651,7 +675,7 @@ impl Inner {
                 && st.tabs.get(id).is_some_and(|tab| crate::session::persists(&st, tab)) {
                 self.sync_edits.notify_one();
             }
-            (is_new, took_over, left, live_signal, verify, guessed)
+            (is_new, took_over, left, live_signal, verify, guessed, was_devtools && !crate::tabs::is_devtools_url(url))
         };
         if !guessed.is_empty() {
             self.check_devtools_guess(guessed);
@@ -706,6 +730,11 @@ impl Inner {
             let (me, tab) = (self.clone(), id.to_string());
             tokio::spawn(async move { me.update_window(&tab).await });
             self.start_attach(id);
+        } else if left_devtools {
+            let (me, tab) = (self.clone(), id.to_string());
+            tokio::spawn(async move {
+                let _ = me.attach(&tab).await;
+            });
         }
     }
 
@@ -826,14 +855,20 @@ impl Inner {
     }
 
     /// 탭에 직접 세션을 붙이고 페이지 쪽 도구를 심는다(이미 붙인 탭은 건너뛴다). 자동 붙이기가 없을 때와 안 왔을 때의 길이다.
+    /// 개발자 도구 화면(`devtools://`)에는 붙지 않는다: 표에만 올라 도구가 보는 탭을 지키는 데 쓰인다(`TabTable::mark_devtools`). 얼릴 수도 세션에 남길 수도 없는 화면인데
+    /// 붙이면 입력 추적 도구(`js::TRACKER`)가 누를 때마다 shadow root까지 문서 전체를 훑는다. 개발자 도구는 노드가 수만 개라(헤드리스 실측 약 6만 7천 개)
+    /// 개발자 도구 안의 누름 한 번에 15ms 남짓씩 두 번 멈췄다(도구 없이는 1ms 안팎).
     pub(crate) async fn attach(self: &Arc<Self>, id: &str) -> Result<()> {
+        if self.st.lock().unwrap().tabs.get(id).is_some_and(|t| crate::tabs::is_devtools_url(&t.url)) {
+            return Ok(());
+        }
         if !self.st.lock().unwrap().attaching.insert(id.to_string()) {
             return Ok(());
         }
         let done = async {
             let r = self.cdp.browser("Target.attachToTarget", json!({ "targetId": id, "flatten": true })).await?;
             let Some(sess) = s(&r, "/sessionId").map(String::from) else { return Err(crate::error::other("attach returned no session")) };
-            self.prepare(id, &sess).await?;
+            self.prepare(id, &sess).await.await?;
             self.finish_attach(id, &sess).await?;
             // 앞서 붙이다 실패해 도구가 확인되지 않은 채 출발한 탭(`adopt`)이 다시 붙었다: 이제 도구가 있다
             if matches!(self.st.lock().unwrap().hooks_late.get(id), Some(None)) {
@@ -899,8 +934,9 @@ impl Inner {
         let now = now_ms();
         let due: Vec<String> = {
             let mut st = self.st.lock().unwrap();
-            let lost: Vec<String> =
-                st.tabs.list().into_iter().filter(|t| !t.attached && !st.attaching.contains(&t.id) && !st.discarded.contains(&t.id)).map(|t| t.id).collect();
+            // 개발자 도구 화면은 일부러 붙이지 않는다(`attach`)
+            let lost: Vec<String> = st.tabs.list().into_iter()
+                .filter(|t| !t.attached && !st.attaching.contains(&t.id) && !st.discarded.contains(&t.id) && !crate::tabs::is_devtools_url(&t.url)).map(|t| t.id).collect();
             for id in &lost {
                 st.attach_retry.entry(id.clone()).or_insert((0, now + 5_000));
             }
@@ -923,6 +959,12 @@ impl Inner {
     async fn adopt(self: &Arc<Self>, info: Value, sess: String, waiting: bool) {
         let resume = || async { if waiting { let _ = self.cdp.page(&sess, "Runtime.runIfWaitingForDebugger", json!({})).await; } };
         let Some(id) = s(&info, "/targetId").map(String::from) else { return resume().await };
+        // 개발자 도구 화면은 표에만 올리고 도구를 심지 않는다(`attach`의 설명). 출발만 시킨다. 세션은 떼지 않는다: 같은 연결의 다른 쓰는 곳이 직접 붙인 세션도
+        // 이 이벤트로 오는데 구별할 수 없고, 아무 도메인도 켜지 않은 세션은 이벤트를 보내지 않는다
+        if crate::tabs::is_devtools_url(s(&info, "/url").unwrap_or("")) {
+            self.on_target_info(&info);
+            return resume().await;
+        }
         // 미리 그리는 페이지는 탭이 아니다: 적어 두고(`prerender`), 멈춘 채 두지 않게 출발시킨 뒤 뗀다. 탭이 되면 그때 붙인다
         if crate::prerender::is_hidden_page(&info) {
             self.on_target_info(&info);
@@ -940,17 +982,20 @@ impl Inner {
         if self.release_discarded(&id, &sess).await {
             return;
         }
-        // 다른 프로세스에서 새로 뜨는 `target=_blank` 팝업은 출발시키기 전에는 `Page.enable`에도 답하지 않는다(실측): 도구를 심는 데 오래 걸리면 먼저 출발시키고
-        // 심는 일은 이어서 마친다(스크립트는 `runImmediately`로 이미 열린 문서에도 돈다).
-        let mut preparing = Box::pin(self.prepare(&id, &sess));
+        // 도구를 심는 명령을 다 보내고 답을 기다리지 않고 곧바로 출발시킨다: 세션이 받은 차례대로 처리하므로 스크립트는 문서의 첫 스크립트보다 먼저 자리를 잡는다.
+        // 다른 프로세스에서 새로 뜨는 `target=_blank` 팝업은 출발시키기 전에는 `Page.enable`에도 답하지 않는다(실측): 답을 기다렸다 출발시키면 `RESUME_BOUND`를 꼬박 멈춰 섰다.
+        // 보내는 일 자체가 늦으면(시험의 `inject_prepare_delay`) 한도에서 먼저 출발시키고 심는 일은 이어서 마친다(스크립트는 `runImmediately`로 이미 열린 문서에도 돈다).
+        let mut sending = Box::pin(self.prepare(&id, &sess));
         // 도구가 확인되기 전에 출발한 탭은 그 사이의 입력(사용자가 건드리기 전의 값)을 놓쳤을 수 있다: 출발시키기 전에 표시하고,
         // 도구를 다 심으면 그 시점의 문서를 적어 둔다. 그 문서를 떠나는 이동(새 문서는 처음부터 도구가 돈다)에서 풀린다.
-        let ready = match tokio::time::timeout(RESUME_BOUND, &mut preparing).await {
-            Ok(r) => {
+        let ready = match tokio::time::timeout(RESUME_BOUND, &mut sending).await {
+            Ok(replies) => {
+                resume().await;
+                let r = replies.await;
+                // 심는 명령이 실패했다: 도구 없이 출발했을 수 있다
                 if waiting && r.is_err() {
                     self.st.lock().unwrap().hooks_late.insert(id.clone(), None);
                 }
-                resume().await;
                 r
             }
             Err(_) => {
@@ -958,7 +1003,7 @@ impl Inner {
                     self.st.lock().unwrap().hooks_late.insert(id.clone(), None);
                 }
                 resume().await;
-                let r = preparing.await;
+                let r = sending.await.await;
                 if waiting && r.is_ok() {
                     self.note_hooks_installed(&id, &sess).await;
                 }
@@ -1002,7 +1047,8 @@ impl Inner {
     }
 
     /// 세션을 등록하고 이벤트 구독·스크립트를 심는다. 페이지 문서가 시작되기 전에 끝나야 하는 일만 한다.
-    async fn prepare(&self, id: &str, sess: &str) -> Result<()> {
+    /// 명령을 다 보내면 끝나고(`send_setup`), 돌려준 일이 그 답을 기다린다: 멈춰 선 페이지는 그 사이에 출발시킨다(`adopt`).
+    async fn prepare<'a>(&'a self, id: &str, sess: &'a str) -> BoxFuture<'a, Result<()>> {
         {
             let mut st = self.st.lock().unwrap();
             st.tab_of_session.insert(sess.to_string(), id.to_string());
@@ -1012,8 +1058,12 @@ impl Inner {
         if delay > 0 {
             tokio::time::sleep(Duration::from_millis(delay)).await;
         }
-        self.setup_session(sess, true).await?;
-        self.server.attach(&self.cdp, sess).await
+        let setup = self.send_setup(sess, true);
+        let served = self.server.attach(&self.cdp, sess);
+        Box::pin(async move {
+            setup.await?;
+            served.await
+        })
     }
 
     /// 커밋을 보지 못한 탭의 지금 주 프레임 문서를 프레임 트리로 알아 둔다(`State::cur_url`). 그 사이 커밋이 왔으면 그쪽이 더 새롭다: 비어 있을 때만 적는다.
@@ -1083,44 +1133,71 @@ impl Inner {
     /// 세션 하나(탭 또는 iframe)에 이벤트 구독과 페이지 쪽 스크립트를 심는다. `top`이면 탭 전체용 구독도 켠다.
     /// 스크립트는 모두 격리 세계에 심는다: 페이지 세계에는 전역도, 바꾼 프로토타입도 남기지 않는다(`js` 머리말).
     async fn setup_session(&self, sess: &str, top: bool) -> Result<()> {
+        self.send_setup(sess, top).await
+    }
+
+    /// `setup_session`의 명령을 모두 지금(부르는 즉시) 차례대로 보내고, 답을 기다리는 일만 돌려준다. 세션은 받은 차례대로 처리하므로 이 뒤에 보낸 출발 명령
+    /// (`Runtime.runIfWaitingForDebugger`)보다 스크립트가 먼저 자리를 잡는다. 답을 하나씩 기다리며 보내면 열두 번 남짓 왕복(약 50ms)하는 동안 페이지가 멈춰 서고,
+    /// 다른 프로세스에서 새로 뜨는 페이지(`target=_blank` 링크, `noopener` 팝업)는 출발하기 전에는 `Page.enable`에 답하지 않아 `RESUME_BOUND`(1.2초)를 꼬박 멈춰 섰다.
+    fn send_setup<'a>(&'a self, sess: &'a str, top: bool) -> impl Future<Output = Result<()>> + Send + 'a {
+        // 답이 실패하면: 붙이기를 실패로 본다(`Must`), 로그만 남긴다(`Log`), 무시한다(`Quiet`). `Page.enable`이 끝나면 적어 둔다(`Enable`)
+        enum On {
+            Enable,
+            Must,
+            Log(&'static str),
+            Quiet,
+        }
         let c = &self.cdp;
+        let mut sent = Vec::new();
+        let mut send = |on: On, method: &str, params: Value| sent.push((on, c.page_now(sess, method, params)));
+        let binding = |name: &str| json!({ "name": name, "executionContextName": js::WORLD });
+        let script = |source: &str| json!({ "source": source, "worldName": js::WORLD, "runImmediately": true });
+        let network = || json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": crate::writes::MAX_BODY });
         if top {
-            c.page(sess, "Page.enable", json!({})).await?;
-            self.st.lock().unwrap().page_enabled.insert(sess.to_string());
+            send(On::Enable, "Page.enable", json!({}));
             // 지금 있는 격리 세계에 놓는다. 새 문서의 세계에는 이동마다 다시 놓는다(`install_vis`)
-            c.page(sess, "Runtime.addBinding", json!({ "name": js::VIS_BINDING, "executionContextName": js::WORLD })).await?;
-            c.page(sess, "Runtime.addBinding", json!({ "name": crate::cover::BINDING, "executionContextName": js::WORLD })).await?;
+            send(On::Must, "Runtime.addBinding", binding(js::VIS_BINDING));
+            send(On::Must, "Runtime.addBinding", binding(crate::cover::BINDING));
             for name in &self.page_bindings {
-                if let Err(e) = c.page(sess, "Runtime.addBinding", json!({ "name": name, "executionContextName": js::WORLD })).await {
-                    crate::trace::log(format!("page binding not installed: {e}"));
-                }
+                send(On::Log("page binding not installed"), "Runtime.addBinding", binding(name));
             }
             // 동결 화면(복사본)에서 한 눌림·키·스크롤을 컨트롤러에 알리는 스크립트(`cover`): 복사본 문서가 아니면 바로 끝난다
-            c.page(sess, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": crate::cover::copy_rec_script(self.base()), "worldName": js::WORLD, "runImmediately": true })).await?;
+            send(On::Must, "Page.addScriptToEvaluateOnNewDocument", script(&crate::cover::copy_rec_script(self.base())));
             // 동결 화면의 스크롤 자리는 컨트롤러만 맞춘다: 브라우저의 기록 스크롤 복원을 거둔다(`revive::copy_scroll_script`). 복사본 문서가 아니면 바로 끝난다
-            c.page(sess, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": crate::revive::copy_scroll_script(self.base()), "worldName": js::WORLD, "runImmediately": true })).await?;
+            send(On::Must, "Page.addScriptToEvaluateOnNewDocument", script(&crate::revive::copy_scroll_script(self.base())));
             // 주 프레임 문서의 메서드·Cache-Control을 보려고 켠다(`doc`). 응답 본문은 쌓지 않는다(버퍼 0). 요청 본문은 작은 것만 이벤트에 실려 오고
             // 같은 출처로 간 `fetch`·XHR 쓰기의 것만 메모리에 잠시 쥔다(`writes`: AJAX 저장이 입력 중인 칸을 저장했는지 가리는 데만 쓴다).
-            c.page(sess, "Network.enable", json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": crate::writes::MAX_BODY })).await?;
-            c.page(sess, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js::VIS_HOOK, "worldName": js::WORLD, "runImmediately": true })).await?;
+            send(On::Must, "Network.enable", network());
+            send(On::Must, "Page.addScriptToEvaluateOnNewDocument", script(js::VIS_HOOK));
             // 뷰포트 밖까지 찍는 동안 페이지에 `resize`가 가지 않게 하는 처리기(`freeze::quiet`): 페이지의 처리기보다 먼저 붙어야 해서 문서마다 미리 심는다
-            c.page(sess, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": crate::freeze::quiet::HOOK, "worldName": js::WORLD, "runImmediately": true })).await?;
+            send(On::Must, "Page.addScriptToEvaluateOnNewDocument", script(crate::freeze::quiet::HOOK));
             // 앱의 추가 문서 스크립트(`Settings::page_scripts`, 크롬 설정 화면의 탭리플 항목 등). 스스로 주소를 보고 할 일이 없으면 바로 끝난다.
             // 심지 못해도 탭을 붙이는 일은 이어 간다: 이 스크립트가 없어도 동결·입력 확인은 그대로 돈다
             for source in &self.page_scripts {
-                if let Err(e) = c.page(sess, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": source, "worldName": js::WORLD, "runImmediately": true })).await {
-                    crate::trace::log(format!("page script not installed: {e}"));
-                }
+                send(On::Log("page script not installed"), "Page.addScriptToEvaluateOnNewDocument", script(source));
             }
         } else {
             // 다른 프로세스의 iframe이 하는 업로드도 본다(`transfers`). 실패해도 입력·미디어 확인에는 지장이 없다
-            let _ = c.page(sess, "Network.enable", json!({ "maxTotalBufferSize": 0, "maxResourceBufferSize": 0, "maxPostDataSize": crate::writes::MAX_BODY })).await;
+            send(On::Quiet, "Network.enable", network());
         }
-        c.page(sess, "Page.addScriptToEvaluateOnNewDocument", json!({ "source": js::TRACKER, "worldName": js::WORLD, "runImmediately": true })).await?;
+        send(On::Must, "Page.addScriptToEvaluateOnNewDocument", script(js::TRACKER));
         // 다른 프로세스의 iframe도 자기 세션으로 붙게 한다(입력·미디어 확인용)
         // 멈춘 채 붙으므로 도구를 심은 뒤 출발시킨다(`on_child_attached`)
-        c.page(sess, "Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true })).await?;
-        Ok(())
+        send(On::Must, "Target.setAutoAttach", json!({ "autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true }));
+        async move {
+            // 이미 다 보냈다: 차례대로 기다려도 걸리는 시간은 가장 늦은 답만큼이다
+            for (on, reply) in sent {
+                match (on, reply.await) {
+                    (On::Enable, Ok(_)) => {
+                        self.st.lock().unwrap().page_enabled.insert(sess.to_string());
+                    }
+                    (On::Enable | On::Must, Err(e)) => return Err(e),
+                    (On::Log(what), Err(e)) => crate::trace::log(format!("{what}: {e}")),
+                    _ => {}
+                }
+            }
+            Ok(())
+        }
     }
 
     fn on_child_attached(self: &Arc<Self>, ev: &Event) {

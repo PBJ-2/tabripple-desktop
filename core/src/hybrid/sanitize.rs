@@ -190,7 +190,7 @@ const HTML_OK: &[&str] = &[
     "html", "body", "main", "header", "footer", "nav", "section", "article", "aside", "h1", "h2", "h3", "h4", "h5", "h6", "hgroup", "div", "span", "p", "a", "ul", "ol", "li", "dl", "dt", "dd", "table", "caption", "colgroup", "col",
     "thead", "tbody", "tfoot", "tr", "td", "th", "img", "figure", "figcaption", "blockquote", "pre", "code", "kbd", "samp", "var", "em", "strong", "small", "s", "i", "b", "u", "mark", "sub", "sup", "br", "hr", "wbr", "abbr", "cite",
     "q", "dfn", "time", "data", "del", "ins", "details", "summary", "dialog", "menu", "form", "fieldset", "legend", "label", "input", "button", "select", "optgroup", "option", "datalist", "textarea", "output", "progress", "meter",
-    "address", "bdi", "bdo", "ruby", "rt", "rp", "center", "font", "big", "tt", "strike", "slot", "search", "picture",
+    "address", "bdi", "bdo", "ruby", "rt", "rp", "center", "font", "big", "tt", "strike", "slot", "search", "picture", "map", "area",
 ];
 
 /// 하위 트리째 버리는 요소(내용도 화면에 쓰이지 않는다).
@@ -1062,7 +1062,7 @@ impl<'a, 'p> Walker<'a, 'p> {
         let attrs = self.global_attrs(e, false, false);
         let fill = self.box_fill(e);
         let style = self.pinned_style(e, &format!("{base}display:{display};box-sizing:border-box;{size}{fill}"));
-        self.out.push_str(&format!("<tr-box{attrs}{style}></tr-box>"));
+        self.out.push_str(&format!("<tr-box{attrs}{}{style}></tr-box>", frame_mark(name)));
     }
 
     /// 빈 상자(프레임, 담지 못한 `blob:` 그림)에 덧붙일 바탕. 살아 있는 페이지에서 요소 자신의 바탕은 안쪽 문서나 그림에 가려 보이지 않았을 수 있다:
@@ -1104,7 +1104,7 @@ impl<'a, 'p> Walker<'a, 'p> {
                 n(pl.h)
             ),
         );
-        self.out.push_str(&format!("<tr-box{attrs}{style}></tr-box>"));
+        self.out.push_str(&format!("<tr-box{attrs}{}{style}></tr-box>", frame_mark(name)));
         true
     }
 
@@ -1424,7 +1424,9 @@ impl<'a, 'p> Walker<'a, 'p> {
                 continue;
             }
             match kl.as_str() {
-                "href" if name == "a" => {
+                // 그림 지도(`<img usemap="#m">` + `<map name="m"><area href>`): 문서 안 이름을 가리키는 `usemap`만 남긴다. 영역의 링크는 `a`와 같이 다룬다
+                "usemap" if name == "img" && v.trim().starts_with('#') => out.push_str(&format!(" usemap=\"{}\"", esc_attr(v.trim()))),
+                "href" if name == "a" || name == "area" => {
                     let t = v.trim();
                     if t.starts_with('#') {
                         out.push_str(&format!(" href=\"{}\"", esc_attr(t)));
@@ -1449,7 +1451,7 @@ impl<'a, 'p> Walker<'a, 'p> {
                 _ => self.drop_attr(&kl),
             }
         }
-        if name == "a" {
+        if name == "a" || name == "area" {
             out.push_str(" rel=\"noopener noreferrer\"");
         }
         out
@@ -1891,6 +1893,11 @@ fn remove_attr(attrs: &str, name: &str) -> String {
     out
 }
 
+/// 프레임(iframe·frame·object·embed)의 자리인 상자에 붙이는 표지(`data-tr-if`): 복사본에서 프레임 링크는 이 상자를 눌렀을 때만 따라간다(같은 자리의 캔버스 상자는 아니다, `cover`).
+fn frame_mark(name: &str) -> &'static str {
+    if matches!(name, "iframe" | "frame" | "object" | "embed") { " data-tr-if" } else { "" }
+}
+
 /// 상자로 바꿀 요소의 (display, 너비, 높이). 동결 때 잰 값(`data-tr-box="display|w|h"`)이 먼저, 없으면 `width`·`height` 속성.
 fn box_of(e: &El) -> (String, Option<f64>, Option<f64>) {
     if let Some(m) = e.attr("data-tr-box") {
@@ -2261,7 +2268,9 @@ pub mod tests {
     #[test]
     fn boxes_keep_the_measured_size_and_display() {
         let r = run("<iframe src=http://evil.test/ data-tr-box=\"block|320|90\" style=\"border:1px solid red\" class=ad></iframe><video poster=missing.png width=320 height=180 controls autoplay src=x.mp4></video><canvas width=10 height=10 data-tr-box=\"inline-block|10|10\"></canvas>");
-        assert!(r.document.contains("<tr-box class=\"ad\" style=\"border:1px solid red;display:block;box-sizing:border-box;width:320px;height:90px;\"></tr-box>"), "{}", r.document);
+        assert!(r.document.contains("<tr-box class=\"ad\" data-tr-if style=\"border:1px solid red;display:block;box-sizing:border-box;width:320px;height:90px;\"></tr-box>"), "{}", r.document);
+        // 프레임 자리의 상자만 프레임 표지를 단다(캔버스 상자는 아니다)
+        assert!(r.document.contains("<tr-box style=\"display:inline-block;box-sizing:border-box;width:10px;height:10px;\"></tr-box>"), "{}", r.document);
         assert!(r.document.contains("<video controls style=\"display:inline-block;width:320px;height:180px;\"></video>") || r.document.contains("<video"), "{}", r.document);
         assert!(!r.document.contains("autoplay") && !r.document.contains("src=\"x.mp4") && !r.document.contains("evil.test"), "{}", r.document);
         assert_eq!(r.stats.boxes, 3);
@@ -2490,7 +2499,7 @@ pub mod tests {
         assert!(d.contains("<p style=\"opacity:0.5 !important;transform:matrix(1, 0, 0, 1, 10, 0) !important;\">b</p>"), "{d}");
         assert!(d.contains("<i style=\"background-image:none !important;\">c</i>") && !d.contains("evil.test"), "{d}");
         assert!(d.contains("<rect style=\"fill:rgb(255, 0, 0) !important;\""), "{d}");
-        assert!(d.contains("<tr-box style=\"opacity:0.5 !important;transform:matrix(1, 0, 0, 1, 10, 0) !important;display:block;"), "{d}");
+        assert!(d.contains("<tr-box data-tr-if style=\"opacity:0.5 !important;transform:matrix(1, 0, 0, 1, 10, 0) !important;display:block;"), "{d}");
         assert!(d.contains("<b>d</b>") && !d.contains("data-tr-an"), "an unknown index adds nothing: {d}");
         let freeze = r.resources.iter().find(|x| x.bytes == FREEZE_CSS.as_bytes()).expect("the freeze stylesheet");
         assert_eq!(d.matches(&format!("<link rel=\"stylesheet\" href=\"{}\">", freeze.id)).count(), 2, "once in the head and once per shadow root: {d}");
@@ -2582,7 +2591,7 @@ pub mod tests {
         );
         assert!(d.contains("<p data-tr-an=\"2\" style=\"color:red;animation:spin 1s infinite !important;animation-delay:-40ms !important;\" data-tr-st=\"color:red;animation:spin 1s infinite !important\">a</p>"), "{d}");
         assert!(d.contains("<b data-tr-an=\"2\" style=\"animation:spin 1s infinite\">b</b>"), "not important: the rule wins, the style is left alone {d}");
-        assert!(d.contains("<tr-box data-tr-an=\"2\" style=\"animation-delay:2s!important;display:block;box-sizing:border-box;width:10px;height:10px;animation-delay:-40ms !important;\" data-tr-st=\"animation-delay:2s!important;display:block;"), "{d}");
+        assert!(d.contains("<tr-box data-tr-an=\"2\" data-tr-if style=\"animation-delay:2s!important;display:block;box-sizing:border-box;width:10px;height:10px;animation-delay:-40ms !important;\" data-tr-st=\"animation-delay:2s!important;display:block;"), "{d}");
         let css: Vec<String> = r.resources.iter().filter(|x| x.mime == "text/css").map(|x| String::from_utf8_lossy(&x.bytes).to_string()).collect();
         let freeze = css.iter().find(|c| c.starts_with(FREEZE_CSS)).expect("the freeze stylesheet");
         assert!(freeze.contains(":root[data-tr-settle] [data-tr-an=\"0\"],:root[data-tr-settle][data-tr-an=\"0\"]{animation-delay:-250ms !important;}"), "{freeze}");
@@ -2829,12 +2838,12 @@ pub mod tests {
         let d = &r.document;
         assert_eq!((r.stats.patched, r.stats.patched_partly, asked), (4, 1, 4), "{d}");
         assert!(
-            d.contains("<tr-box class=\"ad\" style=\"border:2px solid red;display:inline-block;box-sizing:border-box;width:320px;height:90px;background:url(r0) 0px 0px/320px 90px no-repeat border-box!important;border-color:transparent!important\"></tr-box>"),
+            d.contains("<tr-box class=\"ad\" data-tr-if style=\"border:2px solid red;display:inline-block;box-sizing:border-box;width:320px;height:90px;background:url(r0) 0px 0px/320px 90px no-repeat border-box!important;border-color:transparent!important\"></tr-box>"),
             "an inline frame keeps its size as an inline-block box with the crop over its border: {d}"
         );
         assert!(d.contains("background:url(r1) 0px 180px/640px 180px no-repeat"), "the captured half sits where it was: {d}");
         assert!(d.contains("<img class=\"read\" width=\"4\" height=\"4\" src=\""), "a canvas that read fine keeps its own pixels: {d}");
-        assert!(d.contains("<tr-box style=\"display:block;box-sizing:border-box;width:50px;height:50px;\"></tr-box>") && d.contains("width:60px;height:60px;\"></tr-box>"), "no mark or no patch: a plain box: {d}");
+        assert!(d.contains("<tr-box data-tr-if style=\"display:block;box-sizing:border-box;width:50px;height:50px;\"></tr-box>") && d.contains("width:60px;height:60px;\"></tr-box>"), "no mark or no patch: a plain box: {d}");
         assert!(!d.contains("evil.test") && !d.contains("<video") && !d.contains("<iframe") && !d.contains("<embed") && audit(d).is_empty(), "{d}");
         assert_eq!(r.resources.iter().filter(|x| x.mime == "image/webp").count(), 4);
         // 조각을 줄 쪽이 없으면 예전과 같다

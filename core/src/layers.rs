@@ -15,6 +15,8 @@ pub struct Snapshot {
 struct Doc {
     #[serde(rename = "baseURL")]
     base_url: i64,
+    #[serde(rename = "documentURL")]
+    document_url: i64,
     nodes: Nodes,
     layout: Layout,
     #[serde(rename = "textBoxes")]
@@ -24,6 +26,10 @@ struct Doc {
     content_w: f64,
     #[serde(rename = "contentHeight")]
     content_h: f64,
+    #[serde(rename = "scrollOffsetX")]
+    scroll_x: f64,
+    #[serde(rename = "scrollOffsetY")]
+    scroll_y: f64,
 }
 
 #[derive(Deserialize, Default)]
@@ -39,6 +45,16 @@ struct Nodes {
     /// 그림자 루트 노드의 종류(`open`·`closed`, 문자열 표 번호). 스냅샷은 닫힌 루트의 안쪽 노드와 그 배치도 담는다.
     #[serde(rename = "shadowRootType")]
     shadow_root_type: Rare,
+    /// iframe 노드가 담은 문서(`documents`의 번호). 같은 렌더러의 프레임만 스냅샷에 있다.
+    #[serde(rename = "contentDocumentIndex")]
+    content_doc: RareInt,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+struct RareInt {
+    index: Vec<usize>,
+    value: Vec<i64>,
 }
 
 /// 몇몇 노드에만 있는 문자열 값(`RareStringData`): `index`의 노드가 `value`(문자열 표 번호)를 가진다.
@@ -452,6 +468,18 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
     let mut links: Vec<LinkRect> = Vec::new();
     let mut seen = HashSet::new();
     let mut recorded_anchors = HashSet::new();
+    // 가장 가까운 조상(자신 포함)의 `title`: 크롬은 마우스 밑 요소에서 위로 올라가며 처음 만난 `title`을 풍선 도움말로 보인다. 빈 `title`은 거기서 멈춘다
+    let title_of = |mut k: usize| -> String {
+        loop {
+            if let Some(t) = attr(k, "title") {
+                return t.chars().take(512).collect();
+            }
+            match parent(k) {
+                Some(p) if p < k => k = p,
+                _ => return String::new(),
+            }
+        }
+    };
     let mut add_link = |href: Option<String>, b: &[f64], anchor: usize, li: usize, links: &mut Vec<LinkRect>| {
         let Some(href) = href else { return };
         if b.len() < 4 || b[2] < 2.0 || b[3] < 2.0 || b[1] > max_h || clipped_away(li, b) {
@@ -475,6 +503,9 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
             rel: first.then(|| short("rel")),
             rp: first.then(|| short("referrerpolicy")),
             target: Some(short("target")),
+            frame: false,
+            fu: String::new(),
+            title: title_of(anchor),
         });
     };
 
@@ -489,6 +520,49 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
         }
         if let Some(b) = d.layout.bounds.get(li).map(|b| css(b)) {
             add_link(abs(h), &b, ni, li, &mut links);
+        }
+    }
+    // 그림 지도의 영역(`<map name="m"><area href coords>`): 그 지도를 쓰는 그림(`usemap="#m"`)의 상자 위에 영역의 사각형(원·다각형은 그것을 품는 사각형)을 적는다.
+    // 영역에는 레이아웃 상자가 없다. `coords`는 그림 상자의 왼쪽 위에서 잰 CSS 픽셀이다
+    let mut maps: HashMap<&str, Vec<usize>> = HashMap::new();
+    for (li, &ni) in d.layout.node_index.iter().enumerate() {
+        if node_name(ni) == "IMG" && !hidden(li) {
+            if let Some(m) = attr(ni, "usemap").and_then(|u| u.trim().strip_prefix('#')) {
+                maps.entry(m).or_default().push(li);
+            }
+        }
+    }
+    if !maps.is_empty() {
+        for ni in 0..n.name.len() {
+            if node_name(ni) != "AREA" {
+                continue;
+            }
+            let Some(h) = attr(ni, "href") else { continue };
+            let mut m = parent(ni);
+            while let Some(p) = m.filter(|&p| node_name(p) != "MAP") {
+                m = parent(p);
+            }
+            let Some(m) = m else { continue };
+            let Some(imgs) = attr(m, "name").filter(|v| !v.is_empty()).or_else(|| attr(m, "id")).and_then(|k| maps.get(k)) else { continue };
+            let c: Vec<f64> = attr(ni, "coords").unwrap_or("").split(|ch: char| ch == ',' || ch.is_whitespace()).filter(|t| !t.is_empty()).filter_map(|t| t.parse().ok()).collect();
+            for &li in imgs {
+                let Some(b) = d.layout.bounds.get(li).filter(|b| b.len() >= 4).map(|b| css(b)) else { continue };
+                let r = match attr(ni, "shape").unwrap_or("rect").to_ascii_lowercase().as_str() {
+                    "default" => Some([0.0, 0.0, b[2], b[3]]),
+                    "circle" | "circ" => (c.len() >= 3).then(|| [c[0] - c[2], c[1] - c[2], c[0] + c[2], c[1] + c[2]]),
+                    "poly" | "polygon" if c.len() >= 6 => {
+                        let (xs, ys) = (c.iter().step_by(2), c.iter().skip(1).step_by(2));
+                        Some([xs.clone().copied().fold(f64::INFINITY, f64::min), ys.clone().copied().fold(f64::INFINITY, f64::min), xs.copied().fold(f64::NEG_INFINITY, f64::max), ys.copied().fold(f64::NEG_INFINITY, f64::max)])
+                    }
+                    "rect" | "rectangle" if c.len() >= 4 => Some([c[0], c[1], c[2], c[3]]),
+                    _ => None,
+                };
+                let Some([x0, y0, x1, y1]) = r else { continue };
+                let (x0, y0, x1, y1) = (x0.max(0.0), y0.max(0.0), x1.min(b[2]), y1.min(b[3]));
+                if x1 > x0 && y1 > y0 {
+                    add_link(abs(h), &[b[0] + x0, b[1] + y0, x1 - x0, y1 - y0], ni, li, &mut links);
+                }
+            }
         }
     }
     // 글자 상자 하나가 커서 자리로 무엇을 남기는가(아래 걸음이 부른다): 그 글자 위의 커서가 I자가 아닌가(`TextRect::arrow`).
@@ -598,6 +672,62 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
         }
         Some(ws)
     };
+    // 앞 글자 노드 `from`과 이 글자 노드 `to` 사이에서 크롬이 고른 글을 옮기며 넣는 것(`TextRect::sep`, 크로미움 `TextIterator`):
+    // 그 사이에서 끝나거나 시작하는 흐름 속 블록(인라인이 아니고, 흐름 밖이 아니다)마다 줄바꿈 하나, 문단·제목이 끝나면 빈 줄,
+    // 같은 표 줄의 칸만 바뀌면 탭, 블록 없이 `<br>`만 있으면 그 수만큼 줄바꿈. 줄바꿈은 겹쳐 쌓지 않는다(크롬도 블록 경계마다 하나다)
+    let in_flow_block = |li: usize| {
+        let disp = style(li).0;
+        !disp.is_empty() && !disp.starts_with("inline") && disp != "contents" && disp != "none" && !matches!(sv(li, ST_POSITION), "absolute" | "fixed") && matches!(sv(li, ST_FLOAT), "" | "none")
+    };
+    let sep_between = |from: usize, to: usize| -> String {
+        if to <= from {
+            return String::new();
+        }
+        let ups = |mut k: usize| {
+            let mut v = Vec::new();
+            while let Some(p) = parent(k).filter(|&p| p < k) {
+                v.push(p);
+                k = p;
+            }
+            v
+        };
+        let to_ups: HashSet<usize> = ups(to).into_iter().collect();
+        let (mut para, mut block, mut cell, mut row, mut brs) = (false, false, false, false, 0usize);
+        let mut look = |k: usize, exit: bool| {
+            let name = node_name(k);
+            if name == "BR" {
+                brs += 1;
+                return;
+            }
+            let Some(&li) = lay_of_node.get(&k) else { return };
+            if name.starts_with('#') || name.starts_with(':') || !in_flow_block(li) {
+                return;
+            }
+            match name {
+                "TD" | "TH" => cell = true,
+                "TR" | "TABLE" | "THEAD" | "TBODY" | "TFOOT" | "CAPTION" => row = true,
+                "P" | "H1" | "H2" | "H3" | "H4" | "H5" | "H6" if exit => para = true,
+                _ => {}
+            }
+            if !matches!(name, "TD" | "TH") {
+                block = true;
+            }
+        };
+        // 앞 글에서 빠져나온 조상들(둘의 공통 조상 아래)
+        for k in ups(from).into_iter().take_while(|k| !to_ups.contains(k)) {
+            look(k, true);
+        }
+        // 둘 사이의 노드들: 이 글의 조상(들어가는 블록)과 통째로 지나는 것
+        for k in from + 1..to {
+            look(k, false);
+        }
+        match () {
+            _ if para => "\n\n".into(),
+            _ if cell && !row && !block => "\t".into(),
+            _ if block || row || cell => "\n".into(),
+            _ => "\n".repeat(brs.min(4)),
+        }
+    };
     let tb = &d.text_boxes;
     for k in 0..tb.layout_index.len() {
         let li = tb.layout_index[k];
@@ -652,11 +782,15 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
         if !pseudo {
             let after_ws = full.chars().nth(start + len).is_some_and(char::is_whitespace);
             let nl = (keeps_breaks(li) && txt.ends_with('\n'), keeps_breaks(li) && full.chars().skip(start + len).any(|c| c == '\n'));
+            let sep = match run {
+                Some(r) if join == 0 => sep_between(r.1, ni),
+                _ => String::new(),
+            };
             run = Some((li, ni, start + len, txt.ends_with(char::is_whitespace), after_ws, find_block, owner, nl));
             (run_space, run_cut) = (false, false);
             if let Some(pin) = owner { pins.borrow_mut()[pin].texts.push(texts.len()); }
             let nosel = cursor_known && sv(li, ST_USER_SELECT) == "none";
-            texts.push(TextRect { x: r1(b[0]), y: r1(b[1]), w: r1(b[2]), h: r1(b[3]), text: flat.clone(), arrow, join, nosel });
+            texts.push(TextRect { x: r1(b[0]), y: r1(b[1]), w: r1(b[2]), h: r1(b[3]), text: flat.clone(), arrow, join, nosel, sep, title: title_of(ni) });
         }
         // 폭이 2 CSS px 이하인 상자(화면에서 숨기는 1px 상자: 위키백과의 건너뛰기 링크, sr-only)에서는 줄바꿈이 레이아웃의 줄이 아니라
         // 글자(라틴 글자는 낱말)마다 억지로 생긴다. 그 상자 안의 글자 상자들은 줄을 바꾸지 않고 잇는다: 같은 글자 노드에서 바로 이어진 상자는
@@ -725,6 +859,17 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
     }
     links.truncate(MAX_LINKS);
     texts.truncate(MAX_TEXTS);
+    // 최상위 문서의 iframe 상자와 주소: 다른 사이트 프레임 안(재생 단추 …)의 눌림을 되살린 페이지의 같은 프레임에 보낸다
+    let mut frames: Vec<crate::store::FrameRect> = Vec::new();
+    for (li, &ni) in d.layout.node_index.iter().enumerate() {
+        if node_name(ni) != "IFRAME" || hidden(li) || frames.len() >= 50 {
+            continue;
+        }
+        let (Some(b), Some(src)) = (d.layout.bounds.get(li).filter(|b| b.len() >= 4).map(|b| css(b)), abs(attr(ni, "src").unwrap_or(""))) else { continue };
+        if b[2] >= 4.0 && b[3] >= 4.0 {
+            frames.push(crate::store::FrameRect { x: r1(b[0]), y: r1(b[1]), w: r1(b[2]), h: r1(b[3]), src });
+        }
+    }
 
     let mut ai_links: Vec<AiLink> = Vec::new();
     let mut seen_ai: HashSet<String> = HashSet::new();
@@ -752,6 +897,7 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
         }
         abs(attr(ni, "href")?)
     });
+    frame_links(snap, dpr, max_h, &mut links);
     let pins = pins.into_inner();
     let mut ordered: Vec<_> = pins.into_iter().enumerate().collect();
     if ordered.len() > 1 && !d.layout.paint_orders.is_empty() {
@@ -761,7 +907,65 @@ pub(crate) fn extract_planes(snap: &Snapshot, max_h: f64, fallback_base: &str, d
         }
         ordered.sort_by_key(|(i, _)| order[*i]);
     }
-    Extracted { layers: Layers { pins: ordered.into_iter().filter(|(i, _)| !failed.contains(i)).map(|(_, pin)| pin).collect(), links, texts, controls: Vec::new(), hot: cursor_known.then_some(hot) }, text: PageText { text: plain, links: ai_links }, favicon, text_total_chars, text_capped, links_total, closed_shadow, closed_hosts }
+    Extracted { layers: Layers { pins: ordered.into_iter().filter(|(i, _)| !failed.contains(i)).map(|(_, pin)| pin).collect(), links, texts, controls: Vec::new(), hot: cursor_known.then_some(hot), frames }, text: PageText { text: plain, links: ai_links }, favicon, text_total_chars, text_capped, links_total, closed_shadow, closed_hosts }
+}
+
+/// 같은 렌더러의 iframe 문서(스냅샷의 `documents[1..]`) 안의 링크: 그 iframe 상자에 잘린 사각형을 최상위 문서 좌표로 적는다(`frame`).
+/// 스냅샷은 하위 문서의 상자를 그 문서 자신의 좌표로 준다(실측): iframe 내용 상자의 자리를 더하고 그 문서의 스크롤을 뺀다. 테두리 굵기는 스냅샷에 없어
+/// iframe 상자와 그 문서 폭의 차이를 양쪽 테두리로 나눈다. 링크는 앵커마다 그 상자 하나로 적는다(줄마다 나누지 않는다). 다른 출처의 프레임(따로 떨어진 렌더러)은 스냅샷에 없다.
+fn frame_links(snap: &Snapshot, dpr: f64, max_h: f64, links: &mut Vec<LinkRect>) {
+    let s = |i: i64| -> &str { if i < 0 { "" } else { snap.strings.get(i as usize).map(String::as_str).unwrap_or("") } };
+    let docs = &snap.documents;
+    // 문서 번호 → (그 문서의 원점, 보이는 상자): 최상위 문서 좌표
+    let mut place: HashMap<usize, ([f64; 2], [f64; 4])> = HashMap::new();
+    place.insert(0, ([0.0, 0.0], [f64::MIN / 4.0, f64::MIN / 4.0, f64::MAX / 2.0, f64::MAX / 2.0]));
+    for (di, d) in docs.iter().enumerate() {
+        let Some(&(o, c)) = place.get(&di) else { continue };
+        let lay: HashMap<usize, usize> = d.layout.node_index.iter().enumerate().map(|(li, &ni)| (ni, li)).collect();
+        for (&ni, &k) in d.nodes.content_doc.index.iter().zip(&d.nodes.content_doc.value) {
+            let (Some(b), Ok(k)) = (lay.get(&ni).and_then(|&li| d.layout.bounds.get(li)).filter(|b| b.len() >= 4), usize::try_from(k)) else { continue };
+            let Some(child) = docs.get(k) else { continue };
+            let b = [b[0] / dpr + o[0], b[1] / dpr + o[1], b[2] / dpr, b[3] / dpr];
+            let edge = if child.content_w > 0.0 && child.content_w <= b[2] { ((b[2] - child.content_w) / 2.0).min(20.0) } else { 0.0 };
+            let inner = [b[0] + edge, b[1] + edge, b[2] - 2.0 * edge, b[3] - 2.0 * edge];
+            place.insert(k, ([inner[0] - child.scroll_x, inner[1] - child.scroll_y], intersect(c, inner)));
+        }
+    }
+    for (di, d) in docs.iter().enumerate().skip(1) {
+        let Some(&(o, c)) = place.get(&di) else { continue };
+        let n = &d.nodes;
+        let attr = |i: usize, name: &str| -> Option<&str> { n.attributes.get(i)?.chunks(2).find(|c| c.len() == 2 && s(c[0]) == name).map(|c| s(c[1])) };
+        let base = url::Url::parse(s(d.base_url)).ok();
+        for (li, &ni) in d.layout.node_index.iter().enumerate() {
+            if n.name.get(ni).map(|&k| s(k)) != Some("A") {
+                continue;
+            }
+            let Some(h) = attr(ni, "href").filter(|h| !h.trim_start().to_ascii_lowercase().starts_with("javascript:")) else { continue };
+            let Some(href) = base.as_ref().and_then(|b| b.join(h).ok()).map(|u| u.to_string()) else { continue };
+            let Some(b) = d.layout.bounds.get(li).filter(|b| b.len() >= 4) else { continue };
+            let st = d.layout.styles.get(li);
+            let g = |k: usize| st.and_then(|v| v.get(k)).map(|&i| s(i)).unwrap_or("");
+            if g(1) == "hidden" || g(2) == "0" {
+                continue;
+            }
+            let r = intersect(c, [b[0] / dpr + o[0], b[1] / dpr + o[1], b[2] / dpr, b[3] / dpr]);
+            if r[2] < 2.0 || r[3] < 2.0 || r[1] > max_h {
+                continue;
+            }
+            let short = |name: &str| attr(ni, name).unwrap_or("").chars().take(100).collect::<String>();
+            links.push(LinkRect {
+                x: r1(r[0]), y: r1(r[1]), w: r1(r[2]), h: r1(r[3]), href,
+                new_tab: attr(ni, "target") == Some("_blank"),
+                plain: true,
+                rel: Some(short("rel")),
+                rp: Some(short("referrerpolicy")),
+                target: Some(short("target")),
+                frame: true,
+                fu: s(d.document_url).to_string(),
+                title: attr(ni, "title").unwrap_or("").chars().take(512).collect(),
+            });
+        }
+    }
 }
 
 #[cfg(test)]

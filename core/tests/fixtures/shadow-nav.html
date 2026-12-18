@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>shadow nav</title>
+<!-- App Store Connect 머리(amp-nav): 위 메뉴가 사용자 정의 요소의 열린 그림자 루트 안 <slot>의 대체 내용(ul > li > a)이다.
+     문서의 눌림 처리기가 composedPath로 링크를 찾아 이동을 막고 pushState로 화면을 바꾼다. 바닥글에는 문서의 링크가 하나 있다.
+     late=ms: 앱이 뜨는 동안처럼 load 뒤 그만큼 지나서야 머리를 그린다. menu=1: 메뉴 역할(role=menuitem)이라 스크립트가 맡은 링크로 적힌다.
+     복사본에서 위 메뉴의 링크를 누르면 되살린 페이지에서 그 링크를 눌러 화면이 바뀌어야 한다 -->
+<body style="margin:0;font:20px/1.4 sans-serif">
+<amp-nav></amp-nav>
+<h1 id="view" style="margin:20px"></h1>
+<footer style="margin:20px"><a id="foot" rel="noopener noreferrer">apps</a></footer>
+<div style="height:1500px"></div>
+<script>
+const q = new URLSearchParams(location.search), k = q.get('k'), menu = q.get('menu') === '1';
+const href = (v) => `/shadow-nav.html?k=${k}&v=${v}&c=${v}-${k}`;
+const define = () => customElements.define('amp-nav', class extends HTMLElement {
+  connectedCallback() {
+    if (this.shadowRoot) return;
+    this.attachShadow({ mode: 'open' }).innerHTML = `<style>ul{display:flex;gap:16px;list-style:none;margin:0;padding:0}</style>
+<header id="_m_header" style="margin:20px"><div><nav id="_m_nav"><slot name="primary"><ul id="_m_primary-nav"${menu ? ' role="menubar"' : ''}>
+${['apps', 'trends'].map((v) => `<li${menu ? ' role="none"' : ''}><a href="${href(v)}"${menu ? ' role="menuitem"' : ''}>${v}</a></li>`).join('')}
+</ul></slot></nav></div></header>`;
+  }
+});
+if (q.get('late')) addEventListener('load', () => setTimeout(define, +q.get('late'))); else define();
+document.getElementById('foot').href = href('apps').replace('&c=apps', '&c=foot');
+const render = () => { document.getElementById('view').textContent = new URLSearchParams(location.search).get('v') || ''; };
+render();
+document.addEventListener('click', (e) => {
+  const a = e.composedPath().find((n) => n.localName === 'a' && n.hasAttribute('href'));
+  if (!a || a.origin !== location.origin || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  history.pushState(null, '', a.href);
+  render();
+});
+</script>
+</body>

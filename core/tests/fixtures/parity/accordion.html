@@ -1,0 +1,11 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>accordion</title>
+<div style="margin:40px;width:400px"><h3 style="margin:0"><button data-p="q1" aria-expanded="false" data-x="a1" style="width:100%;text-align:left">Shipping</button></h3><div id="a1" hidden>Ships in 2 days.</div>
+<h3 style="margin:0"><button data-p="q2" aria-expanded="false" data-x="a2" style="width:100%;text-align:left">Returns</button></h3><div id="a2" hidden>30 day returns.</div></div>
+<script>
+window.S = () => ({ open: [...document.querySelectorAll("[aria-expanded=true]")].map((b) => b.dataset.x) });
+document.querySelectorAll("[aria-expanded]").forEach((b) => b.addEventListener("click", () => {
+  const on = b.getAttribute("aria-expanded") !== "true";
+  b.setAttribute("aria-expanded", String(on));
+  document.getElementById(b.dataset.x).hidden = !on;
+}));
+</script>

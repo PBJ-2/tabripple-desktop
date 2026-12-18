@@ -930,10 +930,74 @@ pub const TRACKER: &str = concat!(
   "#,
     cur_js!(),
     r#"
-  // 열린 shadow root 안까지 지금 있는 `type="password"` 칸을 기억한다(`isPw`)
-  const scanPw = (root) => {
-    for (const el of root.querySelectorAll('input[type="password"]')) if (el.type === 'password') pwFields.add(el);
-    for (const h of root.querySelectorAll('*')) if (h.shadowRoot) scanPw(h.shadowRoot);
+  // 이 문서의 열린 shadow root(문서마다, `arm`). 누를 때마다 문서 전체를 `querySelectorAll('*')`로 훑어 찾지 않는다: 노드가 5만 5천 개인 페이지에서 누름마다 11ms 멈추고
+  // 그 쓰레기 수거가 다음 휠을 24ms 늦췄다. 파서가 문서를 다 만들면(DOMContentLoaded, 늦게 붙었으면 붙을 때) 한 번 다 훑고(`watch`), 그 뒤로는 문서와 아는 shadow root마다 건
+  // MutationObserver가 새로 들어온 노드의 갈래만 보고 그 안의 shadow root(와 그 안의 비밀번호 칸)를 더한다. 파서가 도는 동안에는 지켜보지 않는다: 파서가 넣는 노드마다 기록이 생겨
+  // 큰 페이지의 DOMContentLoaded가 두 배로 늦어졌다(86→178ms). 그동안의 누름은 예전처럼 문서를 다 훑는다. 들어온 뒤에 붙인 shadow root는 그 안을 누를 때 이벤트 경로에서 더한다(`scanPw`).
+  // 목록은 전역(`__trRoots`)에 둔다: 새 탭의 첫 문서는 빈 초기 문서의 창을 이어 써서, 앞서 건 리스너(앞선 실행의 닫힘)가 새 문서의 목록을 읽어야 한다.
+  // `playing`: 재생을 시작한 영상(`videos`). 미디어 이벤트는 shadow root 밖으로 나오지 않으므로 아는 shadow root마다 듣는다
+  const R = () => globalThis.__trRoots;
+  const onPlay = (e) => { const v = e.target; if (e.isTrusted && v && v.tagName === 'VIDEO' && R()) R().playing.add(v); };
+  const addRoot = (r) => {
+    const { roots, mo } = R();
+    if (roots.has(r)) return;
+    roots.add(r);
+    if (mo) mo.observe(r, { childList: true, subtree: true });
+    r.addEventListener('play', onPlay, true);
+    r.addEventListener('playing', onPlay, true);
+    for (const el of r.querySelectorAll('input[type="password"]')) if (el.type === 'password') pwFields.add(el);
+    for (const h of r.querySelectorAll('*')) if (h.shadowRoot) addRoot(h.shadowRoot);
+  };
+  // 새로 들어온 노드의 갈래: 비밀번호 칸과 shadow root를 적는다
+  const added = (n) => {
+    if (n.nodeType !== 1) return;
+    if (n.shadowRoot) addRoot(n.shadowRoot);
+    if (n.tagName === 'INPUT' && n.type === 'password') pwFields.add(n);
+    if (!n.firstElementChild) return;
+    for (const el of n.querySelectorAll('*')) {
+      if (el.shadowRoot) addRoot(el.shadowRoot);
+      else if (el.tagName === 'INPUT' && el.type === 'password') pwFields.add(el);
+    }
+  };
+  // 지켜보기 시작: 문서를 한 번 다 훑어 shadow root와 재생 중인 영상(도구가 늦게 붙었을 수 있다)을 적고, 그 뒤로 들어오는 노드를 본다
+  const watch = () => {
+    const st = R();
+    if (st.mo) return;
+    // 이미 문서에 붙어 있는 요소에 나중에 `attachShadow`를 부르면 노드 추가 기록이 없다: 변화가 있을 때만 2초에 한 번, 페이지가 놀 때만(재촉하지 않는다) 문서를 다 훑어 그런 shadow root를 더한다. 누름 길에서는 훑지 않는다
+    let walkAt = -1e9, walkWait = false;
+    const walkAll = () => {
+      walkWait = false; walkAt = performance.now();
+      if (R() !== st) return;
+      const walk = (r) => { for (const h of r.querySelectorAll('*')) if (h.shadowRoot) { addRoot(h.shadowRoot); walk(h.shadowRoot); } };
+      walk(document);
+    };
+    const schedWalk = () => {
+      if (walkWait) return;
+      walkWait = true;
+      setTimeout(() => { if (typeof requestIdleCallback === 'function') requestIdleCallback(walkAll); else walkAll(); }, Math.max(0, 2000 - (performance.now() - walkAt)));
+    };
+    st.mo = new MutationObserver((recs) => { for (const rec of recs) for (const n of rec.addedNodes) added(n); schedWalk(); });
+    st.mo.observe(document, { childList: true, subtree: true });
+    for (const r of st.roots) st.mo.observe(r, { childList: true, subtree: true });
+    for (const h of document.querySelectorAll('*')) if (h.shadowRoot) addRoot(h.shadowRoot);
+    for (const r of liveRoots()) for (const v of r.querySelectorAll('video')) if (!v.paused && !v.ended) st.playing.add(v);
+  };
+  // 문서와 아직 문서에 붙어 있는 shadow root(떨어진 것은 놓는다: 다시 붙으면 MutationObserver가 다시 더한다). 아직 지켜보지 않으면(파서가 도는 중) 문서를 다 훑는다
+  const liveRoots = () => {
+    const out = [document], st = R();
+    if (!st.mo && document.readyState !== 'loading') watch();
+    if (!st.mo) {
+      const walk = (r) => { for (const h of r.querySelectorAll('*')) if (h.shadowRoot) { out.push(h.shadowRoot); walk(h.shadowRoot); } };
+      walk(document);
+      return out;
+    }
+    for (const r of st.roots) if (r.host.isConnected) out.push(r); else st.roots.delete(r);
+    return out;
+  };
+  // 열린 shadow root 안까지 지금 있는 `type="password"` 칸을 기억한다(`isPw`). 이벤트(`e`)가 지나온 shadow root는 먼저 더한다
+  const scanPw = (e) => {
+    if (e) for (const n of e.composedPath()) if (n.nodeType === 11 && n.host) addRoot(n);
+    for (const r of liveRoots()) for (const el of r.querySelectorAll('input[type="password"]')) if (el.type === 'password') pwFields.add(el);
   };
   // 문서가 다 불러와졌을 때 이미 있던 필드(열린 shadow root 포함): 브라우저는 파서가 만든 필드만 복원하므로 `GUARD`가 복원 대상을 가르는 데 쓴다.
   // 문서마다 새로 적는다: 첫 탐색은 빈 초기 문서의 창을 이어 써서 같은 세계의 전역이 남아 있을 수 있다(실측: 새 탭의 첫 문서에서 `load` 처리기가 안 걸렸다).
@@ -942,19 +1006,24 @@ pub const TRACKER: &str = concat!(
     const snap = new WeakSet();
     globalThis.__trSnap = snap; globalThis.__trSnapOn = false; globalThis.__trDoc = document; globalThis.__trUserScroll = false; globalThis.__trUserActed = false; globalThis.__trEditAt = 0; globalThis.__trAct = null;
     globalThis.__trTyped = false; globalThis.__trInputs = 0;
-    const take = (root) => {
-      for (const el of root.querySelectorAll('input,textarea,select')) snap.add(el);
-      for (const h of root.querySelectorAll('*')) if (h.shadowRoot) take(h.shadowRoot);
-      scanPw(root);
+    const take = () => {
+      for (const r of liveRoots()) for (const el of r.querySelectorAll('input,textarea,select')) snap.add(el);
+      scanPw(null);
     };
+    // 이 문서의 shadow root 목록: 파서가 끝나면(이미 끝났으면 지금) 지켜보기 시작한다
+    if (R() && R().mo) R().mo.disconnect();
+    const roots = { roots: new Set(), mo: null, playing: new Set() };
+    globalThis.__trRoots = roots;
+    if (document.readyState === 'loading') addEventListener('DOMContentLoaded', () => { if (R() === roots) watch(); }, true);
+    else watch();
     // 이미 있는 비밀번호 칸을 지금 적어 둔다: 사용자가 쓰기도 전에 "비밀번호 보기"를 눌러 `type`이 바뀌어도 그 칸이 비밀번호 칸이었음을 안다
-    scanPw(document);
+    scanPw(null);
     // 이 도구가 붙을 때까지 사용자가 문서를 만진 적이 없다(사용자 활성은 신뢰된 입력으로만 켜지고 문서를 떠날 때까지 남는다)면 그 전에 친 글이 있을 수 없다.
     // 컨트롤러가 늦게 붙은 탭의 표시를 풀지 가릴 때 읽는다(`FROM_START`). `snapOn`은 그래도 켜지 않는다: 늦게 붙은 도구는 페이지의 리스너보다 뒤에 걸려
     // 페이지가 입력 이벤트를 먼저 막을 수 있으므로(`stealth_tamper`) 이벤트가 하나도 안 왔다는 것을 믿을 수 없다.
     const ua = navigator.userActivation;
     globalThis.__trFromStart = !!ua && !ua.hasBeenActive;
-    if (document.readyState !== 'complete') addEventListener('load', () => { if (globalThis.__trSnap === snap) { take(document); globalThis.__trSnapOn = true; } }, true);
+    if (document.readyState !== 'complete') addEventListener('load', () => { if (globalThis.__trSnap === snap) { take(); globalThis.__trSnapOn = true; } }, true);
   };
   if (globalThis.__trBase) { if (globalThis.__trDoc !== document) arm(); return; }
   const base = new Map(), sent = new Map(), last = new WeakMap();
@@ -971,7 +1040,17 @@ pub const TRACKER: &str = concat!(
   // 값이 바뀌기 전에 오는 신뢰된 이벤트마다: 처음 보는 필드면 지금 값을 처음 값으로 적어 둔다
   // 사용자가 필드를 마지막으로 건드린 시각(`__trEditAt`): 이보다 먼저 나간 요청은 지금 입력 중인 값의 저장일 수 없다(`GUARD`의 `saves`)
   // 누르기 전에도 훑는다: 나중에 생긴 비밀번호 칸의 "보기" 단추를 누르면 그 클릭이 `type`을 바꾸기 전에 칸을 적어 둔다
-  const seen = (e) => { if (!e.isTrusted) return; if (e.type === 'pointerdown' || e.type === 'mousedown' || e.type === 'keydown') scanPw(document); const o = fieldOf(e); if (o) { globalThis.__trEditAt = Date.now(); if (!base.has(o)) base.set(o, cur(o)); } };
+  // 훑는 것은 사용자의 누름 한 번(pointerdown과 뒤따르는 mousedown은 한 번으로 친다)과, 글 칸 밖에서 친 Enter·스페이스(단추·체크박스를 누르는 키)뿐이다.
+  // 시간으로 건너뛰지 않는다: "보기" 단추가 칸과 다른 shadow root에 있고 칸이 방금 생겼어도 그 누름 때 찾는다. 문서 전체를 훑지 않고 아는 shadow root만 본다(`roots`)
+  let pwScanAt = -1;
+  const scanGesture = (e) => {
+    if (e.type === 'mousedown' && e.timeStamp - pwScanAt < 50) return;
+    pwScanAt = e.timeStamp;
+    scanPw(e);
+  };
+  const typing = (o) => !!o && (o.tagName === 'TEXTAREA' || o.isContentEditable || (o.tagName === 'INPUT' && !/^(button|submit|reset|image|checkbox|radio|file|range|color)$/.test(o.type)));
+  const pressKey = (e) => (e.key === 'Enter' || e.key === ' ') && !typing(e.composedPath()[0]);
+  const seen = (e) => { if (!e.isTrusted) return; if (e.type === 'pointerdown' || e.type === 'mousedown' || (e.type === 'keydown' && pressKey(e))) scanGesture(e); const o = fieldOf(e); if (o) { globalThis.__trEditAt = Date.now(); if (!base.has(o)) base.set(o, cur(o)); } };
   for (const t of ['beforeinput', 'keydown', 'paste', 'cut', 'drop', 'compositionstart', 'pointerdown', 'mousedown']) addEventListener(t, seen, true);
   // 바뀌기 전 이벤트를 못 받은 채 값이 바뀐 경우의 대비: 기본값을 처음 값으로 쓴다
   const initial = (el) => {
@@ -1025,9 +1104,8 @@ pub const TRACKER: &str = concat!(
         if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA' && !el.isContentEditable) continue;
         act.set(el, String(cur(el)));
       }
-      for (const h of root.querySelectorAll('*')) if (h.shadowRoot) grab(h.shadowRoot);
     };
-    try { grab(document); globalThis.__trAct = act; } catch (err) {}
+    try { for (const r of liveRoots()) grab(r); globalThis.__trAct = act; } catch (err) {}
   };
   for (const t of ['pointerdown', 'mousedown', 'keydown', 'touchstart']) addEventListener(t, takeAct, true);
   globalThis.__trTakeAct = () => takeAct(null);
@@ -1068,11 +1146,11 @@ pub const TRACKER: &str = concat!(
   globalThis.__trHidPause = new WeakMap();
   const HID_MS = 2000;
   let hidCand = new WeakSet(), hidAt = 0, hidStart = [];
+  // 재생 중인 영상: 재생을 시작한 영상(`playing`) 가운데 아직 문서에 붙어 재생 중인 것. 문서를 훑지 않는다. 멈춘 것은 목록에서 놓는다
   const videos = () => {
-    const out = [];
-    const walk = (root) => { for (const v of root.querySelectorAll('video')) out.push(v); for (const h of root.querySelectorAll('*')) if (h.shadowRoot) walk(h.shadowRoot); };
-    walk(document);
-    return out;
+    const { playing } = R();
+    for (const v of playing) if (v.paused || v.ended || !v.isConnected) playing.delete(v);
+    return [...playing];
   };
   // 알림이 끝날 때까지 재생 중인 후보: 문서의 처리기와 창의 처리기가 차례로 돌면 뒤의 것이 앞의 것을 덮어쓴다
   const hideEnd = (e) => {
@@ -1110,6 +1188,8 @@ pub const TRACKER: &str = concat!(
     hidCand.delete(m);
   }, true);
   const unhid = (e) => { if (e.isTrusted && e.target) globalThis.__trHidPause.delete(e.target); };
+  addEventListener('play', onPlay, true);
+  addEventListener('playing', onPlay, true);
   for (const t of ['play', 'emptied', 'loadstart']) addEventListener(t, unhid, true);
 })()"#
 );
@@ -2279,6 +2359,8 @@ mod budget_tests {
 const handlers = {};
 globalThis.addEventListener = (t, f) => { (handlers[t] = handlers[t] || []).push(f); };
 globalThis.removeEventListener = () => {};
+globalThis.ShadowRoot = class ShadowRoot {};
+globalThis.MutationObserver = class MutationObserver { observe() {} disconnect() {} };
 const field = (type, value, defaultValue) => ({ tagName: 'INPUT', type, value, defaultValue, nodeType: 1, parentElement: null, isConnected: true, readOnly: false, disabled: false,
   autocomplete: '', form: null, labels: [], isContentEditable: false, getClientRects: () => [1], closest: () => null });
 const pw = field('password', '', 'preset-secret'), pw2 = field('password', '', ''), text = field('text', '', '');

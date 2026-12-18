@@ -1,0 +1,7 @@
+<!doctype html><meta charset="utf-8"><title>noopener-child</title>
+<script>
+// 문서의 첫 스크립트: 컨트롤러의 도구가 이미 이 문서에 깔렸는지 묻는다(시험이 심은 격리 세계의 탐침이 도구를 보면 이 이벤트를 취소한다)
+window.__hooked = !document.dispatchEvent(new Event('trprobe', { cancelable: true }));
+new PerformanceObserver((l) => { for (const e of l.getEntries()) if (e.name === 'first-contentful-paint') window.__fcp = performance.timeOrigin + e.startTime; }).observe({ type: 'paint', buffered: true });
+</script>
+<p>opened from a target=_blank link in a new process</p>

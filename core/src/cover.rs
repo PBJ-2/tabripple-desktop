@@ -49,6 +49,9 @@ pub(crate) const WATCHDOG: Duration = Duration::from_secs(20);
 const REPLAY_NAV_START: Duration = Duration::from_millis(500);
 /// 이 시간(ms)보다 오래된 눌림은 버린다(사용자가 이미 다른 데를 보고 있을 수 있다).
 const CLICK_TTL_MS: u64 = 10_000;
+/// 덮개 아래에서 다시 누를 컨트롤이 아직 그려지지 않았으면 문서를 다 읽은 뒤 이만큼 더 찾는다(늦게 그리는 메뉴). 다 합쳐 `LATE_CONTROL_MAX`까지.
+const LATE_CONTROL: Duration = Duration::from_millis(1500);
+const LATE_CONTROL_MAX: Duration = Duration::from_secs(5);
 /// 덮개가 페이지 안에서 스스로 사라지는 시간(문서가 만들어진 때부터). 컨트롤러가 덮개를 잊거나 죽어도 입력을 영영 가로채지 않게 한다. 감시견(`WATCHDOG`)보다 길다.
 const PAGE_HARD_MS: u64 = 25_000;
 
@@ -127,6 +130,14 @@ pub(crate) struct Cover {
     /// 칸을 누르지 않고 글자·Tab·Enter·Esc·입력기 조합을 쳤다(`Cover::key`). 이 순번부터의 눌림은 도착하지 않은 입력을 딛고 한 것이라
     /// 하나도 누르지 않는다(`controls::decide`).
     pub typing_lost_at: Option<usize>,
+    /// 글자 칸 없이 친 키(사이트 단축키·Tab·Esc …)와 그때의 `clicks` 수. 그 뒤에 누른 것이 없으면 되살린 페이지에 진짜 키로 차례대로 한 번 누른다
+    /// (`Inner::replay_loose_keys`). 복사본이 스크롤로 받은 키(스페이스·이동 키)와 ⌘·Ctrl 단축키는 넣지 않는다(두 번 하거나 브라우저의 것이다).
+    pub loose_keys: Vec<(LiveKey, usize)>,
+    /// 동결 때 적은 최상위 문서의 iframe 상자들(`store::FrameRect`). 복사본에는 다른 사이트 프레임 안의 것이 적혀 있지 않다.
+    pub frames: Vec<crate::store::FrameRect>,
+    /// 복사본(덮개)에서 iframe 상자 안을 누른 것: (`frames` 순번, 누른 문서 좌표 x, y, 그때의 `clicks` 수). 되살린 페이지의 같은 프레임 같은 자리에
+    /// 진짜 눌림으로 한 번 보낸다(`Inner::replay_frame_click`).
+    pub frame_click: Option<(usize, f64, f64, usize)>,
     /// Page keys belong to the controller: it knows whether a field owns the input.
     pub key_scroll: i64,
     key_x: i64,
@@ -167,8 +178,10 @@ pub(crate) struct Cover {
     pub later_links: Vec<crate::copy_link::LinkClick>,
     /// 덮개가 올라간 문서(되살린 문서)의 로더 id. 덮개 위의 스크롤을 더하기 전에 지금 문서가 그 문서인지 본다(`scroll_source`).
     pub loader: Option<String>,
-    /// 덮개 아래에서 글자 칸(`controls` 순번)에 이미 넣은 쳐 둔 글자. 그 뒤에 더 친 글자는 그 칸이 이 글 그대로일 때만 이어 넣는다.
-    pub inserted: Option<(usize, String)>,
+    /// 덮개 아래에서 글자 칸(`controls` 순번)에 이미 넣은 편집과 그 뒤의 칸 값. 그 뒤에 더 친 것은 그 칸이 이 값 그대로일 때만 이어 넣는다.
+    pub inserted: Option<(usize, Vec<controls::Edit>, String)>,
+    /// 쳐 둔 글자 뒤의 엔터를 되살린 페이지에서 눌렀다(두 번 누르지 않는다).
+    pub entered: bool,
 }
 
 impl Cover {
@@ -190,6 +203,9 @@ impl Cover {
             focus: None,
             typed: TypeBuf::default(),
             typing_lost_at: None,
+            loose_keys: Vec::new(),
+            frames: Vec::new(),
+            frame_click: None,
             key_scroll: 0,
             key_x: 0,
             key_edge: None,
@@ -211,6 +227,7 @@ impl Cover {
             later_links: Vec::new(),
             loader: None,
             inserted: None,
+            entered: false,
         }
     }
 
@@ -263,6 +280,15 @@ impl Cover {
         } else {
             self.clicks.push((i, now, ts, frac, hit));
         }
+    }
+
+    /// 문서 좌표 (x, y)를 품은 iframe 상자를 누른 것으로 적는다(그 안의 것은 복사본이 모른다). 그런 상자가 없으면 false.
+    fn frame_press(&mut self, x: f64, y: f64) -> bool {
+        let Some(i) = self.frames.iter().position(|f| (f.x..=f.x + f.w).contains(&x) && (f.y..=f.y + f.h).contains(&y)) else { return false };
+        self.drop_typed();
+        crate::trace::log(format!("cover: a click inside a frame ({}) on the copy: pressing the same spot of that frame after the revive", self.frames[i].src));
+        self.frame_click = Some((i, x, y, self.clicks.len()));
+        true
     }
 
     /// 문서 좌표 (x, y)를 덮은 동결 때 적은 컨트롤. 앞서 눌러 더한 모습(`Spot`)은 그 글자 상자일 뿐이라 그 자리의 적은 컨트롤을 가리지 않는다.
@@ -339,6 +365,7 @@ impl Cover {
         self.focus = None;
         self.typed.clear();
         self.inserted = None;
+        self.entered = false;
     }
 
     /// 복사본에서 친 키를 되살린 페이지로 옮기지 못하게 됐다: 이제부터 적는 눌림은 그 키가 닿지 않은 페이지 위의 것이다.
@@ -360,7 +387,11 @@ impl Cover {
         let key = ev.key.as_str();
         match self.focus.and_then(|i| self.controls.get(i)).map(|x| x.sens || x.itype == "password") {
             Some(false) => {
-                self.typed.push_key(key);
+                // 엔터 뒤에 친 키는 엔터가 연 다음 화면(또는 바뀐 칸)의 것이다: 옮기지 않는다
+                if self.typed.entered() && TypeBuf::edits(key) {
+                    self.lost_typing();
+                }
+                self.typed.push_key_shifted(key, ev.shift);
                 if is_copy {
                     self.last_key_ms = now;
                 }
@@ -393,6 +424,13 @@ impl Cover {
                 }
                 if key_is_page_input(key) {
                     self.lost_typing();
+                }
+                if key_revives(key) {
+                    if let Some(k) = LiveKey::from_key(key, ev.shift) {
+                        if self.loose_keys.len() < 20 {
+                            self.loose_keys.push((k, self.clicks.len()));
+                        }
+                    }
                 }
             }
         }
@@ -476,6 +514,8 @@ struct In {
     /// `ctl`(HTML 복사본에서 누른 요소): 동결 때 적은 컨트롤의 순번(`data-tr-c`)과 그 요소의 태그. 적은 컨트롤이 아니면 None.
     c: Option<usize>,
     tag: String,
+    /// `ctl`·`blank`(HTML 복사본): 누른 것이 프레임 자리의 빈 상자(`<tr-box data-tr-if>`) 안이다. 동결 때 적은 프레임 링크의 자리는 이 상자를 눌렀을 때만 그 링크로 본다.
+    fr: bool,
     /// `ctl`: 동결 때 적지 못한 `<details>` 요약 줄을 눌렀다(안쪽 스크롤 칸에 가려 있었다 …). 되살린 페이지에서 그것을 찾을 설명(`copy_rec_script`의 `summaryDesc`).
     d: Option<Control>,
     /// `ctl`·`blank`·`click`(복사본): 동결 때 적은 컨트롤이 아닌 것을 눌렀을 때 그것의 모습(`controls::Spot`). 되살린 페이지의 같은 자리에 같은 것이 있을 때만 누른다.
@@ -776,29 +816,22 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
       try {{ u = new URL(a.href); }} catch (e) {{ return null; }}
       return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
     }};
-    {anchor_tree}
+    // 누른 자리(문서 좌표)를 보낸다: 복사본은 동결 때의 배치이고 링크 기록도 그 배치에서 적었으니 그 자리를 품은 기록이 누른 링크다(같은 주소가 여럿이어도, `copy_link::recorded_attrs`)
     const sendLink = (e, a, href) => {{
       e.preventDefault();
       clearTimeout(pend);
       pend = 0;
-      // The text layer may only have recorded the row visible at capture time.
-      if (isHtml()) {{
-        let only = null;
-        for (const link of anchors()) {{
-          if (link.href !== href) continue;
-          if (only) {{ only = null; break; }}
-          only = link;
-        }}
-        if (only !== a) {{ send({{ k: 'blank', ts: at(e) }}); return; }}
-      }}
-      const r = a.getBoundingClientRect();
       const [sx, sy] = copyOrigin(e.target);
-      send({{ k: 'link', href, x: r.left + r.width / 2 + sx, y: r.top + r.height / 2 + sy, m: mods(e), b: e.button, ts: at(e) }});
+      // 키(초점을 둔 링크에서 Enter)로 활성화한 눌림은 가리킨 자리가 없다(clientX·Y는 0): 같은 주소의 다른 링크 기록이 잡히지 않게 그 링크 자신의 자리를 보낸다.
+      // 줄 바꿈으로 여러 줄에 걸친 링크의 상자 가운데는 줄 사이 빈틈일 수 있으니 첫 줄 사각형의 가운데다
+      const kb = e.type === 'click' && e.detail === 0, r = kb && a ? a.getClientRects()[0] || a.getBoundingClientRect() : null;
+      const [px, py] = r && r.width > 0 && r.height > 0 ? [r.left + r.width / 2, r.top + r.height / 2] : [e.clientX, e.clientY];
+      send({{ k: 'link', href, x: px + sx, y: py + sy, m: mods(e), b: e.button, ts: at(e) }});
     }};
     // 가운데 단추로 누른 링크(크롬은 새 탭으로 연다): 막지 않으면 복사본에서 새 탭이 열린다
     addEventListener('auxclick', (e) => {{
       if (!e.isTrusted || e.button !== 1) return;
-      const a = closestDeep(deep(e), 'a');
+      const a = closestDeep(deep(e), 'a,area');
       const href = siteLink(a, e);
       if (href) sendLink(e, a, href);
     }}, true);
@@ -818,7 +851,7 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
       clickN++; clickX = e.clientX; clickY = e.clientY;
       dropProxy();
       inField = !isHtml() && ok() && !!(e.target && e.target.classList && e.target.classList.contains('h') && getComputedStyle(e.target).cursor === 'text');
-      const a = closestDeep(dt, 'a');
+      const a = closestDeep(dt, 'a,area');
       const href = siteLink(a, e);
       if (href) {{ sendLink(e, a, href); return; }}
       // 링크(`.l`)와 "이 탭 재우지 않기" 단추(`.k`)의 눌림은 알리지 않는다: 단추는 복사본 위에 얹힌 우리 단추라서, 알리면 그 좌표가 눌림으로 기록돼
@@ -871,10 +904,10 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
           // 빈 곳 눌림(`blank`)은 좌표로 동결 때 적은 컨트롤과 맞춰 보지 않는다: 그 뒤 복사본에서 스크롤한 안쪽 칸 때문에 지금은 그 자리에 없는 단추를
           // 되살린 페이지에서 대신 누르게 된다. 누른 것의 모습(`s`, 누른 그 순간에 잰다)만 보낸다: 되살린 페이지의 그 자리에 같은 것이 있을 때만 누른다
           if (!hot) {{
-            const ts = at(e), s = htmlSpot(e, t), m = mods(e);
+            const ts = at(e), s = htmlSpot(e, t), m = mods(e), x = e.clientX + scrollX, y = e.clientY + scrollY, fr = !!closestDeep(t, 'tr-box[data-tr-if]');
             // Only the wake-up waits for a possible double-click. The field already lost focus.
             send({{ k: 'blur', ts }});
-            pend = setTimeout(() => {{ pend = 0; if (!selecting(null)) send({{ k: 'blank', ts, s, m }}); }}, MULTI_CLICK_MS);
+            pend = setTimeout(() => {{ pend = 0; if (!selecting(null)) send({{ k: 'blank', ts, s, m, x, y, fr }}); }}, MULTI_CLICK_MS);
             return;
           }}
         }}
@@ -888,7 +921,7 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
         const fr = (el) => {{ const r = el.getBoundingClientRect(); return !fwded && r.width > 0 && r.height > 0 ? [(e.clientX - r.left) / r.width, (e.clientY - r.top) / r.height] : []; }};
         // 그 상자 안의 누른 자리에 있던 맨 안쪽 요소(`controls::Hit`): 되살린 페이지의 그 자리에 같은 것이 있을 때만 그 자리를 누른다(카드 안의 배치가 바뀌어 제목 자리에 "Remove"가 오면 누르지 않는다)
         const hit = (el) => dt && dt.nodeType === 1 ? Object.assign(hitOf(dt, true), {{ own: dt === el }}) : null;
-        const msg = c ? {{ k: 'ctl', c: +c.getAttribute('data-tr-c'), tag: c.tagName.toLowerCase(), m: mods(e), ts: at(e), f: fr(c), hit: hit(c) }} : own ? {{ k: 'ctl', d: summaryDesc(own), m: mods(e), ts: at(e), f: fr(own), hit: hit(own) }} : {{ k: 'ctl', m: mods(e), ts: at(e), s: htmlSpot(e, dt) }};
+        const msg = c ? {{ k: 'ctl', c: +c.getAttribute('data-tr-c'), tag: c.tagName.toLowerCase(), m: mods(e), ts: at(e), f: fr(c), hit: hit(c) }} : own ? {{ k: 'ctl', d: summaryDesc(own), m: mods(e), ts: at(e), f: fr(own), hit: hit(own) }} : {{ k: 'ctl', m: mods(e), ts: at(e), s: htmlSpot(e, dt), x: e.clientX + scrollX, y: e.clientY + scrollY, fr: !!closestDeep(dt, 'tr-box[data-tr-if]') }};
         const lab = closestDeep(dt, 'label'), lc = lab && lab.control;
         if (lc && !holdsDeep(lc, dt) && lc.matches(TEXTISH) && !lc.disabled && !mods(e)) {{
           const tm = setTimeout(() => {{ if (fwd && fwd.tm === tm) {{ fwd = null; send(msg); }} }}, 0);
@@ -898,9 +931,9 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
         send(msg);
         return;
       }}
-      // 이미지 복사본의 글자(`.t`)를 끌어 고른 끝의 눌림은 복사본을 읽는 동작이다(살아 있는 페이지에서도 글을 고르기만 한다): 되살리지 않는다.
+      // 이미지 복사본의 글자(`.t`)를 끌어 고른 끝의 눌림과 더블·세 번 클릭으로 낱말·줄을 고른 눌림은 복사본을 읽는 동작이다(살아 있는 페이지에서도 글을 고르기만 한다): 되살리지 않는다.
       // 끌지 않은 눌림(고른 글을 푸는 눌림 포함)은 예전처럼 되살린다
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 4 && selecting(e.target)) return;
+      if ((Math.hypot(e.clientX - downX, e.clientY - downY) > 4 || e.detail > 1) && selecting(e.target)) return;
       const [sx, sy] = copyOrigin(e.target);
       // 고정·붙는 층(`.pin`, 동결 때 화면에 머물던 머리글·목차 …)의 그림을 눌렀다: 그 층의 동결 때 문서 상자(`pin`)를 함께 보낸다. 컨트롤러는 가운데가 그 상자 안에 있는
       // 적은 컨트롤만 맞춰 본다(그 층 뒤에 가려 있던 것을 대신 누르지 않는다: 가운데가 가려 있던 것은 동결 때 적지 않았다)
@@ -913,7 +946,17 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
         const q = o.getBoundingClientRect();
         if (o.closest('.pin') === tpin &&e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom) {{ under = spotNorm(o.textContent).slice(0, 200); break; }}
       }}
-      send({{ k: 'click', x: e.clientX + sx, y: e.clientY + sy, m: mods(e), ts: at(e), n: clickN, s: textSpot(e, sx, sy) || hotSpot(e, sx, sy), pin: pin ? [pin.left + sx, pin.top + sy, pin.width, pin.height] : [], hit: {{ text: true, name: under }} }});
+      const msg = {{ k: 'click', x: e.clientX + sx, y: e.clientY + sy, m: mods(e), ts: at(e), n: clickN, s: textSpot(e, sx, sy) || hotSpot(e, sx, sy), pin: pin ? [pin.left + sx, pin.top + sy, pin.width, pin.height] : [], hit: {{ text: true, name: under }} }};
+      // 눌러 볼 수 있던 자리(`.h`: 단추·글자 칸 …) 위의 눌림은 곧바로 알린다. 그 밖의 글자·빈 곳의 눌림은 HTML 복사본처럼 더블·세 번 클릭이 아닌 것을 확인한 뒤에 알린다:
+      // 낱말 위의 더블클릭은 그 낱말을 고르고 되살리지 않는다(둘째 눌림의 `pointerdown`이 기다리던 것을 거둔다)
+      const inBox = (o) => {{ const q = o.getBoundingClientRect(); return e.clientX >= q.left && e.clientX <= q.right && e.clientY >= q.top && e.clientY <= q.bottom; }};
+      if (!(tp && [...tp.querySelectorAll('.h')].some(inBox))) {{
+        // 기다리는 것은 되살리기뿐이다: 앞서 누른 글자 칸은 이미 떠났다(HTML 복사본의 빈 곳 눌림과 같다). 그 사이 친 키가 떠난 칸에 들어가지 않는다
+        send({{ k: 'blur', ts: msg.ts }});
+        pend = setTimeout(() => {{ pend = 0; if (!selecting(null)) send(msg); }}, MULTI_CLICK_MS);
+        return;
+      }}
+      send(msg);
     }}, true);
     // 사용자가 직접 한 입력(신뢰된 휠·키·누름·터치)의 마지막 시각: 복사본의 스크롤이 사용자가 한 것인지(우리가 저장 위치로 옮긴 것이 아닌지) 가린다
     let lastIn = 0;
@@ -947,7 +990,9 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
       if (inField && !proxyOn() && ok() && (e.key === ' ' || SERVED.includes(e.key))) e.preventDefault();
       // 아래로 가는 이동 키를 복사본의 맨 아래에서 눌렀다: 복사본이 받아 줄 수 없다(스크롤 자체는 복사본이 한다)
       else if ((e.key === 'ArrowDown' || e.key === 'PageDown' || e.key === 'End' || (e.key === ' ' && !e.shiftKey)) && pastEnd()) send({{ k: 'edge', why: 'key ' + e.key }});
-      send({{ k: 'key', key: e.key, ts: at(e) }});
+      // HTML 복사본의 한 줄 칸에서 친 엔터는 복사본의 양식을 보내지 않는다(그 양식의 전송 단추에 눌림이 가서 눌림으로 알려진다): 엔터는 되살린 칸에서 진짜 키로 누른다
+      else if (e.key === 'Enter' && isHtml() && ok() && deep(e) && deep(e).localName === 'input') e.preventDefault();
+      send({{ k: 'key', key: e.key, shift: e.shiftKey, ts: at(e) }});
     }}, true);
     // 휠로 복사본의 맨 아래에서 더 내리려 한다: 합쳐서 조금(80px) 넘게 밀어야 한다(트랙패드가 끝에서 튕기는 것은 세지 않는다). 확대(ctrl+휠)는 스크롤이 아니다
     let over = 0, overAt = 0;
@@ -1117,7 +1162,6 @@ pub(crate) fn copy_rec_script(base: &str) -> String {
         served = serde_json::to_string(&SERVED_KEYS).unwrap_or_default(),
         not_a_key = serde_json::to_string(&NOT_A_KEY).unwrap_or_default(),
         media = serde_json::to_string(&MEDIA_KEY_PREFIX).unwrap_or_default(),
-        anchor_tree = crate::copy_link::ANCHOR_TREE_JS,
         row = controls::ROW_JS,
         spot = controls::SPOT_JS,
         hit = controls::HIT_JS
@@ -1204,24 +1248,28 @@ pub(crate) fn cover_script(cfg: &str) -> String {
     }};
     const mods = (e) => (e.shiftKey ? 1 : 0) | (e.ctrlKey ? 2 : 0) | (e.altKey ? 4 : 0) | (e.metaKey ? 8 : 0);
     const eat = (e) => {{ e.stopImmediatePropagation(); if (e.cancelable) e.preventDefault(); }};
+    // 사용자의 진짜 입력인가. 컨트롤러가 덮개 아래 페이지에 진짜 입력을 보내는 동안(`st.pass`: 복사본에서 친 엔터·단축키, 다른 사이트 프레임의 눌림 …)은
+    // 막지 않고 페이지에 그대로 둔다(`KEY_PASS`)
+    st.pass = false;
+    const mine = (e) => st.live && e.isTrusted && !st.pass;
     const on = (t, f, o) => addEventListener(t, f, o || true);
     // Stop following End on the next input, even if the controller hasn't received it yet.
     st.input = 0;
     for (const t of ['keydown', 'wheel', 'pointerdown', 'touchstart'])
-      on(t, (e) => {{ if (e.isTrusted && st.live) st.input++; }}, {{ capture: true, passive: true }});
+      on(t, (e) => {{ if (mine(e)) st.input++; }}, {{ capture: true, passive: true }});
     // 덮개가 떠 있는 동안 사용자의 진짜 입력(신뢰된 이벤트)은 하나도 아래 페이지에 닿지 않는다. 덮개 아래에서 다시 누르는 것은 페이지 안에서 보내는
     // 이벤트라(`REPLAY_PRESS`, 신뢰되지 않는다) 여기서 막지 않는다. 덮개는 그동안에도 비켜서지 않는다
     const mouse = ['mousedown', 'mouseup', 'mousemove', 'mouseover', 'mouseout', 'mouseenter', 'mouseleave', 'pointerdown', 'pointerup', 'pointermove', 'pointerover', 'pointerout', 'pointerenter', 'pointerleave', 'dblclick', 'contextmenu', 'auxclick', 'dragstart', 'selectstart'];
-    for (const t of mouse) on(t, (e) => {{ if (st.live && e.isTrusted) eat(e); }});
+    for (const t of mouse) on(t, (e) => {{ if (mine(e)) eat(e); }});
     on('click', (e) => {{
-      if (!st.live || !e.isTrusted) return;
+      if (!mine(e)) return;
       eat(e);
       // 눌림의 페이지 시각: 덮개 아래에서 다시 누르는 처리기가 페이지를 붙잡은 동안 누른 것인지 가린다(`Cover::pressing`). 그동안 누른 것은 처리기가 끝난 뒤에야 여기에 닿는다
       if (e.button === 0) emit({{ k: 'click', x: e.clientX, y: e.clientY, m: mods(e), ts: performance.timeOrigin + e.timeStamp }});
     }});
     // 휠: 이미지 복사본의 안쪽 칸 위의 휠로 되살렸으면(`cfg.pane`: 그 칸이 덮개 화면에서 그려진 자리) 그 자리 위의 휠은 그 칸의 것(`px`·`py`), 나머지는 페이지의 것이다
     on('wheel', (e) => {{
-      if (!st.live || !e.isTrusted || e.ctrlKey) return;
+      if (!mine(e) || e.ctrlKey) return;
       eat(e);
       const f = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? innerHeight : 1, p = cfg.pane;
       if (p && e.clientX >= p[0] && e.clientX < p[0] + p[2] && e.clientY >= p[1] && e.clientY < p[1] + p[3]) {{ st.px += e.deltaX * f; st.py += e.deltaY * f; }}
@@ -1239,7 +1287,7 @@ pub(crate) fn cover_script(cfg: &str) -> String {
     // 마지막으로 편집 단축키로 알린 키의 시각: 그 키가 부른 붙여넣기·잘라내기 이벤트를 한 번 더 알리지 않는다
     let editAt = -1e9;
     on('keydown', (e) => {{
-      if (!st.live || !e.isTrusted) return;
+      if (!mine(e)) return;
       e.stopImmediatePropagation();
       // 입력기가 다루는 키(조합 중, 229)는 보이지 않는 칸이 조합한다: 막지도 알리지도 않는다(조합된 글은 그 칸이 알린다)
       if (imeOn() && (e.isComposing || e.keyCode === 229)) return;
@@ -1259,22 +1307,22 @@ pub(crate) fn cover_script(cfg: &str) -> String {
       const vh = page ? (document.scrollingElement?.clientHeight || innerHeight) : 0;
       emit({{ k: 'key', key: e.key, shift: e.shiftKey, dy: st.wy, n: st.input, vh }});
     }});
-    for (const t of ['keyup', 'keypress']) on(t, (e) => {{ if (st.live && e.isTrusted) eat(e); }});
+    for (const t of ['keyup', 'keypress']) on(t, (e) => {{ if (mine(e)) eat(e); }});
     // 키 말고 숨은 초점 칸을 고치는 길도 막는다: 메뉴·오른쪽 클릭의 붙여넣기·잘라내기(`Edit`로 알린다. 편집 단축키가 부른 것은 이미 알렸다),
     // 입력기 밖에서 들어온 글자(`insertText`: 받아쓰기·이모지 창 …, 확정한 글로 쳐 둔 글자에 모은다), 그 밖의 입력(메뉴의 실행 취소 …: `Edit`), 끌어 놓기(`Edit`).
     // 입력기 조합(`insertComposition…`)은 막을 수 없다: 보이지 않는 칸이 받거나(`cfg.field`), 그 키를 `Process`로 알렸다
     const edited = (e) => {{ if (e.timeStamp - editAt > 300) emit({{ k: 'key', key: 'Edit' }}); }};
-    for (const t of ['paste', 'cut']) on(t, (e) => {{ if (!st.live || !e.isTrusted) return; eat(e); edited(e); }});
-    on('copy', (e) => {{ if (st.live && e.isTrusted) eat(e); }});
+    for (const t of ['paste', 'cut']) on(t, (e) => {{ if (!mine(e)) return; eat(e); edited(e); }});
+    on('copy', (e) => {{ if (mine(e)) eat(e); }});
     on('beforeinput', (e) => {{
-      if (!st.live || !e.isTrusted) return;
+      if (!mine(e)) return;
       eat(e);
       const it = e.inputType || '';
       if (it === 'insertText' && e.data) emit({{ k: 'ime', ime: 'e', key: e.data }});
       else if (!it.startsWith('insertComposition')) edited(e);
     }});
-    for (const t of ['dragenter', 'dragover', 'dragleave']) on(t, (e) => {{ if (st.live && e.isTrusted) eat(e); }});
-    on('drop', (e) => {{ if (!st.live || !e.isTrusted) return; eat(e); emit({{ k: 'key', key: 'Edit' }}); }});
+    for (const t of ['dragenter', 'dragover', 'dragleave']) on(t, (e) => {{ if (mine(e)) eat(e); }});
+    on('drop', (e) => {{ if (!mine(e)) return; eat(e); emit({{ k: 'key', key: 'Edit' }}); }});
     const done = () => {{
       st.live = false; globalThis.__trCoverUp = false;
       unhold();
@@ -1327,6 +1375,114 @@ pub(crate) fn cover_script(cfg: &str) -> String {
         bind = BINDING
     )
 }
+
+/// 덮개가 진짜 입력을 페이지에 그대로 두게 하거나(`on`) 다시 막는다(`st.pass`). `field`면 붙들어 둔 글자 칸(`__trTarget`)에 초점이 있을 때만,
+/// 아니면 글자 칸에 초점이 없을 때만 둔다(아니면 false): 초점은 열린 그림자 루트와 같은 출처 iframe 안까지 본다.
+/// `tok`이 있으면 키 묶음의 첫 키(`first`)가 문서에 표를 적고, 그 뒤의 키는 그 표가 있는 같은 문서일 때만 둔다(키가 문서를 옮겼으면 false).
+/// 덮개가 없거나 걷혔으면 할 일 없이 true.
+const KEY_PASS: &str = concat!(
+    "((on, field, tok, first) => {",
+    deep_js!(),
+    r#"
+  if (tok) { if (first) globalThis.__trKeyTok = tok; else if (globalThis.__trKeyTok !== tok) return false; }
+  const focused = () => {
+    let a = deepActive();
+    for (let d = 0; a && /^i?frame$/.test(a.localName) && d < 8; d++) {
+      let n = null, seen = false;
+      try { const doc = a.contentDocument; if (doc) { seen = true; n = doc.activeElement; while (n && n.shadowRoot && n.shadowRoot.activeElement) n = n.shadowRoot.activeElement; } } catch (e) {}
+      if (!seen) return a;
+      if (!n || n === n.ownerDocument.body) break;
+      a = n;
+    }
+    return a;
+  };
+  if (on && field && deepActive() !== globalThis.__trTarget) return false;
+  if (on && !field) {
+    const a = focused();
+    // 다른 출처 iframe 안에 초점이 있으면 무엇에 있는지 볼 수 없다: 글자 칸일 수 있으니 멈춘다
+    if (a && (/^i?frame$/.test(a.localName) || a.isContentEditable || /^(textarea|select)$/.test(a.localName) || (a.localName === 'input' && !/^(button|submit|reset|image|checkbox|radio|file|range|color)$/.test(a.type)))) return false;
+  }
+  const s = globalThis.__trCover;
+  if (s && s.live) s.pass = !!on;
+  return true;
+})"#
+);
+
+/// 되살린 페이지에 누를 진짜 키 하나.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct LiveKey {
+    key: String,
+    code: String,
+    vk: u32,
+    text: Option<String>,
+    shift: bool,
+}
+
+impl LiveKey {
+    /// 이름 있는 키(Enter·Tab·Escape …)나 글자 하나. 모르는 키는 None.
+    pub(crate) fn from_key(key: &str, shift: bool) -> Option<LiveKey> {
+        let mut cs = key.chars();
+        let (code, vk, text) = match (cs.next(), cs.next()) {
+            (Some(c), None) if !c.is_control() => {
+                let up = c.to_ascii_uppercase();
+                let (code, vk) = match c {
+                    'a'..='z' | 'A'..='Z' => (format!("Key{up}"), up as u32),
+                    '0'..='9' => (format!("Digit{c}"), c as u32),
+                    ' ' => ("Space".into(), 32),
+                    _ => (String::new(), 0),
+                };
+                (code, vk, Some(key.to_string()))
+            }
+            _ => match key {
+                "Enter" => ("Enter".into(), 13, Some("\r".to_string())),
+                "Tab" => ("Tab".into(), 9, None),
+                "Escape" => ("Escape".into(), 27, None),
+                "Backspace" => ("Backspace".into(), 8, None),
+                "Delete" => ("Delete".into(), 46, None),
+                _ => return None,
+            },
+        };
+        Some(LiveKey { key: key.to_string(), code, vk, text, shift })
+    }
+
+    pub(crate) fn named(key: &str) -> LiveKey {
+        LiveKey::from_key(key, false).unwrap_or(LiveKey { key: key.into(), code: key.into(), vk: 0, text: None, shift: false })
+    }
+
+    /// 크롬이 키 하나에 보내는 차례: 누름(글자면 그 글자를 넣는 `keyDown`, 아니면 `rawKeyDown`)과 뗌.
+    fn events(&self) -> [Value; 2] {
+        let mods = if self.shift { 8 } else { 0 };
+        let mut down = json!({ "type": if self.text.is_some() { "keyDown" } else { "rawKeyDown" }, "key": self.key, "code": self.code, "windowsVirtualKeyCode": self.vk, "modifiers": mods });
+        if let Some(t) = &self.text {
+            down["text"] = json!(t);
+            down["unmodifiedText"] = json!(t);
+        }
+        [down, json!({ "type": "keyUp", "key": self.key, "code": self.code, "windowsVirtualKeyCode": self.vk, "modifiers": mods })]
+    }
+}
+
+/// 동결 때 적은 iframe 상자 `f`(문서 좌표)와 같은 주소(출처·경로·질의)이고 상자가 8px 안에서 같은 프레임이 되살린 페이지에 하나 있으면,
+/// 그 안의 누른 자리(문서 좌표 `px`·`py`, 상자 안 자리는 그대로)의 뷰포트 좌표 `{ at: [x, y] }`. 그 자리가 화면 밖이거나 그 프레임이 맨 위가 아니면(덮개는 빼고 본다) `{ why }`.
+const FRAME_AT: &str = r#"((f, px, py) => {
+  if (document.readyState !== 'complete') return { wait: true, why: 'the page did not finish loading' };
+  const key = (u) => { try { const x = new URL(u, document.baseURI); return x.origin + x.pathname + x.search; } catch (e) { return ''; } };
+  const want = key(f.src), near = (a, b) => Math.abs(a - b) <= 8;
+  const hits = [...document.querySelectorAll('iframe')].filter((el) => {
+    if (key(el.src) !== want) return false;
+    const r = el.getBoundingClientRect();
+    return near(r.left + scrollX, f.x) && near(r.top + scrollY, f.y) && near(r.width, f.w) && near(r.height, f.h);
+  });
+  if (hits.length !== 1) return { why: hits.length ? 'more than one frame like it' : 'no frame like it at that place' };
+  const el = hits[0], r = el.getBoundingClientRect();
+  const x = r.left + (px - f.x), y = r.top + (py - f.y);
+  if (x < 1 || y < 1 || x >= innerWidth - 1 || y >= innerHeight - 1) return { why: 'the spot is off screen' };
+  const s = globalThis.__trCover, on = !!(s && s.see && s.see(true));
+  let t = null;
+  try { t = document.elementFromPoint(x, y); } finally { if (on) s.see(false); }
+  if (t !== el) return { why: 'the frame is covered at that spot' };
+  globalThis.__trPressEl = el;
+  return { at: [x, y] };
+})"#;
 
 pub(crate) const COVER_FREEZE: &str = "(() => { const s = globalThis.__trCover; return s && s.freeze ? s.freeze() : null; })()";
 pub(crate) const COVER_REVEAL: &str = "(() => { const s = globalThis.__trCover; return s && s.reveal ? s.reveal() : false; })()";
@@ -1399,6 +1555,15 @@ const REPLAY_PRESS: &str = concat!(
       if (f && !f.disabled) { if (deepActive() !== f) f.focus({ preventScroll: true }); }
       else if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur();
     } catch (e) {}
+    // 글자 칸은 크롬처럼 누른 자리에 커서를 둔다(그 뒤에 넣는 쳐 둔 글자가 사용자가 복사본에서 누른 자리부터 들어간다: `controls::TYPE_INTO`)
+    if (f && deepActive() === f && typeof document.caretPositionFromPoint === 'function') {
+      const on2 = !!(s && s.see && s.see(true));
+      try {
+        const cp = document.caretPositionFromPoint(x, y, { shadowRoots: f.getRootNode() instanceof ShadowRoot ? [f.getRootNode()] : [] });
+        if (cp && cp.offsetNode === f && typeof f.setSelectionRange === 'function') f.setSelectionRange(cp.offset, cp.offset);
+        else if (cp && f.isContentEditable && f.contains(cp.offsetNode)) getSelection().collapse(cp.offsetNode, cp.offset);
+      } catch (e) {} finally { if (on2) s.see(false); }
+    }
   }
   ptr('pointerup', 0);
   if (down) mouse('mouseup', 0);
@@ -1487,6 +1652,7 @@ impl Inner {
         let c = st.cover.entry(tab.to_string()).or_insert_with(|| {
             let mut c = Cover::new(copy, meta.url.clone(), layers.controls.clone());
             c.links = layers.links.clone();
+            c.frames = layers.frames.clone();
             c
         });
         c.viewport_h = meta.vh;
@@ -1566,6 +1732,13 @@ impl Inner {
             if is_copy && (matches!(ev.k.as_str(), "click" | "ctl" | "blank") || (ev.k == "key" && key_revives(&ev.key))) {
                 c.note_copy_input(ev.ts);
             }
+            // HTML 복사본에서 iframe 자리(복사본에는 그 안의 문서가 없다)를 눌렀는데 그 자리에 동결 때 적은 그 프레임의 링크가 있다: 그 링크를 누른 것이다(`copy_link`)
+            if is_copy && matches!(ev.k.as_str(), "ctl" | "blank") && ev.c.is_none() && ev.m == 0 && ev.fr {
+                if let Some(l) = c.links.iter().find(|l| l.frame && (l.x..=l.x + l.w).contains(&ev.x) && (l.y..=l.y + l.h).contains(&ev.y)) {
+                    follow = Some(crate::copy_link::LinkClick { href: l.href.clone(), x: ev.x, y: ev.y, m: 0, b: 0 });
+                    c.drop_typed();
+                }
+            }
             match ev.k.as_str() {
                 "click" => {
                     // 수정 키를 누른 눌림(새 탭으로 열기 같은)은 복사본/덮개가 아니라 사용자가 정한 다른 뜻이 있다: 단추 눌림으로 따라 하지 않는다.
@@ -1603,6 +1776,8 @@ impl Inner {
                                 None => ev.hit.clone().filter(|h| is_copy && h.text && h.valid()),
                             };                            c.press_at_point(i, now, ev.ts, frac, hit)
                         }
+                        // iframe 상자 안: 되살린 페이지의 같은 프레임 같은 자리에 진짜 눌림으로 보낸다
+                        None if ev.m == 0 && point.is_some() && c.frame_press(dx, dy) => {}
                         // 이미지 복사본에서 적은 컨트롤이 없는 자리: 그 자리의 글자 상자로 되살린 페이지의 같은 것을 찾아 누른다(`controls::FIND_SPOT`)
                         None if is_copy && ev.m == 0 => match ev.s.as_ref().and_then(controls::spot_from_copy).and_then(|x| c.add_control(x)) {
                             Some(i) => c.press_at(i, now, ev.ts),
@@ -1629,7 +1804,7 @@ impl Inner {
                 // HTML 복사본에서 누른 요소(좌표가 아니다): 동결 때 적은 컨트롤이고 태그가 같을 때만 그 컨트롤을 누른 것으로 적는다.
                 // 적은 컨트롤이 아니면(복사본에서 스크롤한 안쪽 칸의 다른 항목, 적지 않은 단추 …) 되살리기만 하고, 초점이 어디로 갔는지 모르니 쳐 둔 글자는 버린다
                 // 동결 때 적지 못한 요약 줄(`d`)은 그 설명을 컨트롤로 더해 같은 길로 되풀이한다(복사본은 그것을 펼치지 않았다: 펼칠지는 되살린 페이지가 정한다)
-                "ctl" if is_copy => {
+                "ctl" if is_copy && follow.is_none() => {
                     let i = ev.c.filter(|&i| ev.m == 0 && c.controls.get(i).is_some_and(|x| x.tag == ev.tag));
                     let i = i.or_else(|| ev.d.as_ref().filter(|_| ev.m == 0).and_then(controls::summary_from_copy).and_then(|x| c.add_control(x)));
                     // 적은 컨트롤이 아닌 것: 그 모습(`s`)이 되살린 페이지의 같은 자리에 있을 때만 누른다
@@ -1641,6 +1816,7 @@ impl Inner {
                     let hit = ev.hit.clone().filter(|h| !h.text && h.valid());
                     match i {
                         Some(i) => c.press_at_point(i, now, ev.ts, frac, hit),
+                        None if ev.fr && ev.m == 0 && c.frame_press(ev.x, ev.y) => {}
                         None => {
                             let why = if ev.m != 0 { "a click with modifier keys" } else { "not a recorded control, and nothing readable to find it by" };
                             crate::trace::log(format!("cover {tab}: click on the copy not replayed: {why}"));
@@ -1653,10 +1829,11 @@ impl Inner {
                 // 되살린 페이지에서 되풀이할 눌림으로 적지 않는다. 앞서 누른 글자 칸에서 다른 데를 누른 것이니 그 칸의 초점과 쳐 둔 글자는 버린다
                 // (컨트롤이 없는 자리를 누른 좌표 눌림과 같다). 버리지 않으면 그 뒤에 친 키가 사용자가 떠난 칸에 들어간다
                 // 누른 것의 모습(`s`)이 있으면 그것이 되살린 페이지의 같은 자리에 있을 때만 누른다(`controls::FIND_SPOT`: 스크롤한 안쪽 칸 안의 것은 복사본이 보내지 않는다)
-                "blank" => {
+                "blank" if follow.is_none() => {
                     // 수정 키를 누른 눌림(새 탭에서 열기 …)은 수정 키 없는 눌림으로 따라 하지 않는다
                     match ev.s.as_ref().filter(|_| is_copy && ev.m == 0).and_then(controls::spot_from_copy).and_then(|x| c.add_control(x)) {
                         Some(i) => c.press_at(i, now, ev.ts),
+                        None if is_copy && ev.fr && ev.m == 0 && c.frame_press(ev.x, ev.y) => {}
                         None => {
                             let why = if ev.m != 0 { "a click with modifier keys" } else { "an empty spot" };
                             crate::trace::log(format!("cover {tab}: click on the copy not replayed: {why}"));
@@ -2405,7 +2582,7 @@ impl Inner {
             let Some((ci, at, rec, typing_lost, frac, hit)) = next else { break };
             // 모든 눌림을 되풀이했을 때만 true: 중간에 그만두었으면 글자가 간 칸이 어디인지 알 수 없다
             rp.complete = false;
-            let Some((pos, pick)) = self.press_one(tab, session, src, (ci, at, &rec, typing_lost, frac, hit.as_ref()), revealed, &mut rx).await else {
+            let Some((_, pick)) = self.press_one(tab, session, src, (ci, at, &rec, typing_lost, frac, hit.as_ref()), revealed, &mut rx).await else {
                 rp.broken = true;
                 continue;
             };
@@ -2415,7 +2592,7 @@ impl Inner {
             if rec.k == Kind::Text {
                 tokio::time::sleep(Duration::from_millis(30)).await;
                 let f = page::call_top(&self.cdp, session, tab, controls::IS_FOCUSED, &[json!(pick)]).await.unwrap_or(Value::Null);
-                if f.as_bool() == Some(true) && pos.get("empty").and_then(Value::as_bool) == Some(true) {
+                if f.as_bool() == Some(true) {
                     rp.typed_into = Some(ci);
                 } else if let Some(why) = f.as_str() {
                     crate::trace::log(format!("cover {tab}: the clicked field does not have the focus: {why}"));
@@ -2426,6 +2603,12 @@ impl Inner {
             tokio::time::sleep(Duration::from_millis(120)).await;
         }
         self.replay_typing(tab, session, rp).await;
+        if self.replay_loose_keys(tab, session, src, rp, &mut rx).await {
+            pressed = true;
+        }
+        if self.replay_frame_click(tab, session, src, rp, &mut rx).await {
+            pressed = true;
+        }
         if let (true, Some(mut rx)) = (pressed, rx) {
             let limit = WATCHDOG.saturating_sub(src.up_at.map(|t| t.elapsed()).unwrap_or_default()).max(Duration::from_secs(2));
             if self.went_to_next_document(tab, session, &mut rx, REPLAY_NAV_START, limit).await {
@@ -2435,25 +2618,33 @@ impl Inner {
         Round::Idle
     }
 
+    /// 누르기 직전마다 다시 보는 조건: 눌림이 너무 오래되지 않았고, 탭이 보이고, 같은 페이지이고, (덮개를 걷은 뒤에는) 사용자가 되살린 페이지를 아직 만지지 않았다.
+    /// 늦게 그리는 컨트롤을 기다리는 동안 이 조건이 바뀔 수 있다(탭 전환, 뒤로 가기, 사용자가 쓰기 시작함).
+    async fn still_pressable(&self, tab: &str, session: &str, src: &Src, at: u64, name: &str, revealed: bool) -> bool {
+        let age = now_ms().saturating_sub(at);
+        if age > CLICK_TTL_MS {
+            crate::trace::log(format!("cover {tab}: click on {name:?} dropped: too old ({age} ms)"));
+            return false;
+        }
+        // 탭이 숨겨졌거나 다른 화면으로 갔으면 그만둔다. 덮개를 걷은 뒤에 누르는 것(걷는 사이 덮개 위에서 누른 것)은 사용자가 되살린 페이지를 이미 만졌으면 누르지 않는다
+        // (다시 누르는 이벤트는 신뢰되지 않아 사용자가 만진 것으로 세지 않는다)
+        match page::metrics(&self.cdp, session, tab).await {
+            Ok(m) if m.visible && controls::same_page(&src.orig, &m.href) && !(revealed && m.user_acted) => true,
+            _ => {
+                crate::trace::log(format!("cover {tab}: click on {name:?} not replayed: the tab was hidden, left the page or was used first"));
+                false
+            }
+        }
+    }
+
     /// 덮개 아래에서 눌림 하나를 다시 누른다: 동결 때 적은 컨트롤 `ci`(`rec`)를 시각 `at`에 눌렀다. 누르지 않으면(오래됐다, 화면이 다르다, 확신이 없다, 가려졌다) None.
     /// 누르면 `PREPARE_CLICK`가 돌려준 값과 고른 후보 순번. 덮개는 비켜서지 않는다: 찾기·가려짐 판정은 한 번의 평가 안에서만 덮개 아래를 보고(`see_through`),
     /// 누르기는 페이지 안에서 한다(`REPLAY_PRESS`). 누르기 직전에 `rx`(아직 없으면)를 받기 시작한다: 그 눌림이 시작한 이동을 놓치지 않는다.
     /// 누르는 동안(이벤트를 보내기 시작한 때부터 누르기가 돌아올 때까지) 덮개 위에서 같은 것을 또 누른 것은 같은 눌림으로 본다(`Cover::pressing`).
     /// 살아 있는 페이지에서 그 컨트롤을 쓸 수 없으면(`:disabled`) 누르지 않는다.
     async fn press_one(&self, tab: &str, session: &str, src: &Src, (ci, at, rec, typing_lost, frac, hit): (usize, u64, &Control, bool, Option<(f64, f64)>, Option<&controls::Hit>), revealed: bool, rx: &mut Option<Receiver<Event>>) -> Option<(Value, usize)> {
-        let age = now_ms().saturating_sub(at);
-        if age > CLICK_TTL_MS {
-            crate::trace::log(format!("cover {tab}: click on {:?} dropped: too old ({age} ms)", rec.name));
+        if !self.still_pressable(tab, session, src, at, &rec.name, revealed).await {
             return None;
-        }
-        // 탭이 숨겨졌거나 다른 화면으로 갔으면 그만둔다. 덮개를 걷은 뒤에 누르는 것(걷는 사이 덮개 위에서 누른 것)은 사용자가 되살린 페이지를 이미 만졌으면 누르지 않는다
-        // (다시 누르는 이벤트는 신뢰되지 않아 사용자가 만진 것으로 세지 않는다)
-        match page::metrics(&self.cdp, session, tab).await {
-            Ok(m) if m.visible && controls::same_page(&src.orig, &m.href) && !(revealed && m.user_acted) => {}
-            _ => {
-                crate::trace::log(format!("cover {tab}: click on {:?} not replayed: the tab was hidden, left the page or was used first", rec.name));
-                return None;
-            }
         }
         let covered = || crate::trace::log(format!("cover {tab}: click not replayed: the control is covered or gone"));
         // 동결 때 적은 컨트롤이 아닌 것을 누른 눌림: 그 자리에 복사본에서 본 것과 같은 것이 있을 때만 그 자리를 누른다(`controls::FIND_SPOT`, 위치 맞추기가 끝난 뒤다).
@@ -2470,13 +2661,34 @@ impl Inner {
             }
             (r, 0)
         } else {
-            let found = page::call_top(&self.cdp, session, tab, &see_through(controls::FIND_CONTROL), &[serde_json::to_value(rec).unwrap_or(Value::Null)]).await.unwrap_or(Value::Null);
-            let cands: Vec<controls::Feat> = serde_json::from_value(found.get("cands").cloned().unwrap_or(Value::Null)).unwrap_or_default();
-            let pick = match controls::decide(rec, &cands, typing_lost) {
-                Verdict::Go(i) => i,
-                Verdict::Skip(why) => {
-                    crate::trace::log(format!("cover {tab}: click on a {:?} control not replayed: {why}", rec.k));
+            // 스크립트가 늦게 그리는 컨트롤(load 뒤에 그리는 메뉴 …)은 아직 없거나 자리 잡기 전의 것일 수 있다: 문서를 다 읽고 `LATE_CONTROL`이 지날 때까지 다시 찾는다
+            let t0 = std::time::Instant::now();
+            let mut done_at: Option<std::time::Instant> = None;
+            let mut retried = false;
+            let pick = loop {
+                if retried && !self.still_pressable(tab, session, src, at, &rec.name, revealed).await {
                     return None;
+                }
+                let found = page::call_top(&self.cdp, session, tab, &see_through(controls::FIND_CONTROL), &[serde_json::to_value(rec).unwrap_or(Value::Null)]).await.unwrap_or(Value::Null);
+                let cands: Vec<controls::Feat> = serde_json::from_value(found.get("cands").cloned().unwrap_or(Value::Null)).unwrap_or_default();
+                match controls::decide(rec, &cands, typing_lost) {
+                    Verdict::Go(i) => break i,
+                    Verdict::Skip(why) => {
+                        let late = matches!(why, "gone" | "name changed" | "weak match" | "moved far");
+                        if late && t0.elapsed() < LATE_CONTROL_MAX {
+                            let ready = page::metrics(&self.cdp, session, tab).await.map(|m| m.ready).unwrap_or_default();
+                            if ready == "complete" {
+                                done_at.get_or_insert_with(std::time::Instant::now);
+                            }
+                            if done_at.is_none_or(|t| t.elapsed() < LATE_CONTROL) {
+                                tokio::time::sleep(Duration::from_millis(150)).await;
+                                retried = true;
+                                continue;
+                            }
+                        }
+                        crate::trace::log(format!("cover {tab}: click on a {:?} control not replayed: {why}", rec.k));
+                        return None;
+                    }
                 }
             };
             (page::call_top(&self.cdp, session, tab, &see_through(controls::PREPARE_CLICK), &[json!(pick), json!(frac.map(|(a, b)| [a, b])), json!(hit)]).await.ok()?, pick)
@@ -2514,54 +2726,189 @@ impl Inner {
         }
     }
 
-    /// 글자: 그때까지의 눌림을 모두 되풀이했고 마지막으로 누른 것이 비어 있던 글자 칸이고(`typed_into`) 쳐 둔 글자가 안전할 때만 넣는다.
+    /// 글자: 그때까지의 눌림을 모두 되풀이했고 마지막으로 누른 것이 글자 칸이고(`typed_into`) 쳐 둔 편집이 안전할 때만 넣는다.
     /// 칸을 다시 알아본 그 자리에서 한 번에 확인하고 넣는다(`TYPE_INTO`): 그 사이 초점이 다른 칸으로 옮겨 갔거나(검증 뒤 이동), 칸이 비밀번호·인증번호 칸으로
-    /// 바뀌었으면 넣지 않는다. 이미 넣은 뒤(`Cover::inserted`)에 덮개 위에서 더 친 글자는 그 칸이 넣은 글 그대로일 때만 뒤에 잇는다.
+    /// 바뀌었거나, 칸의 값이 사용자가 복사본에서 본 값(`controls::typed_over`)이 아니면 넣지 않는다. 넣은 뒤(`Cover::inserted`)에 덮개 위에서 더 친 것은
+    /// 그 칸이 넣은 뒤의 값 그대로일 때만 잇는다. 글자 뒤에 친 엔터는 다 넣은 뒤 진짜 키로 한 번 누른다(`press_live_keys`: 양식 전송은 크롬이 한다).
     async fn replay_typing(self: &Arc<Self>, tab: &str, session: &str, rp: &mut Replayed) {
         let job = {
             let st = self.st.lock().unwrap();
             let Some(c) = st.cover.get(tab).filter(|c| c.phase == Phase::Replay) else { return };
-            let prev = |ci: usize| c.inserted.as_ref().filter(|(i, _)| *i == ci).map(|(_, s)| s.clone()).unwrap_or_default();
-            match (rp.complete, rp.typed_into, c.typed.text()) {
-                (true, Some(ci), Some(text)) if c.focus == Some(ci) => {
-                    let prev = prev(ci);
-                    text.strip_prefix(prev.as_str()).filter(|rest| !rest.is_empty()).map(|rest| (ci, c.controls[ci].clone(), rest.to_string(), prev))
+            match (rp.complete, rp.typed_into, c.typed.edits_to_carry()) {
+                (true, Some(ci), Some(all)) if c.focus == Some(ci) => {
+                    let (done, prev) = match c.inserted.as_ref().filter(|(i, ..)| *i == ci) {
+                        Some((_, done, v)) => (done.clone(), Some(v.clone())),
+                        None => (Vec::new(), controls::typed_over(&c.controls[ci])),
+                    };
+                    let enter = c.typed.entered() && !c.entered;
+                    let shift = c.typed.enter_shift();
+                    match prev {
+                        Some(prev) if all.starts_with(&done) && (all.len() > done.len() || enter) => Some((ci, c.controls[ci].clone(), all, done.len(), prev, enter, shift)),
+                        Some(_) => None,
+                        None => {
+                            if !rp.typing_noted {
+                                rp.typing_noted = true;
+                                crate::trace::log(format!("cover {tab}: typed text dropped (what the field held on the copy is unknown)"));
+                            }
+                            None
+                        }
+                    }
                 }
                 _ => {
-                    let kept = rp.typed_into.is_some_and(|ci| !prev(ci).is_empty() && c.typed.text().as_deref() == Some(prev(ci).as_str()));
+                    let kept = rp.typed_into.is_some_and(|ci| c.inserted.as_ref().is_some_and(|(i, done, _)| *i == ci && c.typed.edits_to_carry().as_ref() == Some(done)));
                     if !c.typed.is_empty() && !kept && !rp.typing_noted {
                         rp.typing_noted = true;
-                        crate::trace::log(format!("cover {tab}: typed text dropped (not a safe, empty, matched field)"));
+                        crate::trace::log(format!("cover {tab}: typed text dropped (not a safe, matched field)"));
                     }
                     None
                 }
             }
         };
-        let Some((ci, rec, rest, prev)) = job else { return };
-        if !controls::may_type_into(&rec, true) {
+        let Some((ci, rec, all, from, prev, enter, shift)) = job else { return };
+        if !controls::may_type_into(&rec) {
             return;
         }
+        let rest: Vec<String> = all[from..].iter().map(|e| e.js()).collect();
         let args = [serde_json::to_value(&rec).unwrap_or(Value::Null), json!(rest), json!(prev)];
         let r = page::call_top(&self.cdp, session, tab, &see_through(controls::TYPE_INTO), &args).await.unwrap_or(Value::Null);
         let ok = r.get("ok").and_then(Value::as_bool) == Some(true);
         let why = r.get("why").and_then(Value::as_str).unwrap_or("");
         crate::trace::log(format!("cover {tab}: typed text replayed into the field: {ok}{}", if ok { String::new() } else { format!(" ({why})") }));
-        if ok {
-            let first = prev.is_empty();
-            if let Some(c) = self.st.lock().unwrap().cover.get_mut(tab) {
-                c.inserted = Some((ci, prev + &rest));
-            }
-            // 페이지가 초점을 받은 칸을 조금 뒤에 같은 자리의 새 칸으로 바꿔 끼우면(위키백과의 검색 칸은 검색 모듈을 받은 뒤 바꾼다) 넣은 글이 옛 칸과 함께 사라진다:
-            // 1.5초 동안 보다가 바뀌어 끼운 새 칸이 비어 있으면 넣은 글을 그 칸에 한 번 넣는다
-            if first {
-                let (me, tab, session) = (self.clone(), tab.to_string(), session.to_string());
-                tokio::spawn(async move { me.follow_swapped_field(&tab, &session).await });
-            }
-        } else {
-            // 그 칸에 넣을 수 없었다: 그 뒤에 더 친 글자도 넣지 않는다
+        if !ok {
+            // 그 칸에 넣을 수 없었다: 그 뒤에 더 친 글자도, 엔터도 넣지 않는다
             rp.typed_into = None;
             rp.typing_noted = true;
+            return;
         }
+        let first = from == 0 && !rest.is_empty();
+        if let Some(c) = self.st.lock().unwrap().cover.get_mut(tab) {
+            c.inserted = Some((ci, all, r.get("v").and_then(Value::as_str).unwrap_or(&prev).to_string()));
+            c.entered |= enter;
+        }
+        if enter {
+            let keys: Vec<LiveKey> = LiveKey::from_key("Enter", shift).into_iter().collect();
+            let ok = self.press_live_keys(tab, session, &keys, true).await;
+            crate::trace::log(format!("cover {tab}: the Enter typed after the text sent to the live page: {ok}"));
+        }
+        // 페이지가 초점을 받은 칸을 조금 뒤에 같은 자리의 새 칸으로 바꿔 끼우면(위키백과의 검색 칸은 검색 모듈을 받은 뒤 바꾼다) 넣은 글이 옛 칸과 함께 사라진다:
+        // 1.5초 동안 보다가 바뀌어 끼운 새 칸이 비어 있으면 넣은 글을 그 칸에 한 번 넣는다
+        if first && !enter {
+            let (me, tab, session) = (self.clone(), tab.to_string(), session.to_string());
+            tokio::spawn(async move { me.follow_swapped_field(&tab, &session).await });
+        }
+    }
+
+    /// 글자 칸 없이 복사본(덮개)에서 친 키(`Cover::loose_keys`: 사이트 단축키 `j`·`/`, 첫 Tab …)를 되살린 페이지에 진짜 키로 차례대로 한 번 누른다.
+    /// 그때까지의 눌림을 모두 다시 눌렀고(`rp.complete`) 그 키 뒤에 누른 것이 없을 때만이다: 그 뒤의 눌림은 그 키가 닿지 않은 화면에서 한 것이라 누르지 않았다(`typing_lost_at`).
+    /// 되살린 페이지에서 글자 칸에 초점이 있으면(페이지가 스스로 둔 초점, 다시 누른 칸) 누르지 않는다: 사용자는 칸 없이 친 것이다. 눌렀으면 true(그 키가 이 탭을 옮길 수 있다).
+    async fn replay_loose_keys(&self, tab: &str, session: &str, src: &Src, rp: &Replayed, rx: &mut Option<Receiver<Event>>) -> bool {
+        let keys = {
+            let mut st = self.st.lock().unwrap();
+            let Some(c) = st.cover.get_mut(tab).filter(|c| c.phase == Phase::Replay && !c.loose_keys.is_empty()) else { return false };
+            let after = c.loose_keys[0].1 < c.clicks.len();
+            let keys: Vec<LiveKey> = std::mem::take(&mut c.loose_keys).into_iter().map(|(k, _)| k).collect();
+            if after || !rp.complete || rp.broken {
+                crate::trace::log(format!("cover {tab}: {} key(s) typed on the copy with no field not replayed: {}", keys.len(), if after { "a click came after them" } else { "an earlier click was not replayed" }));
+                return false;
+            }
+            keys
+        };
+        // 되살린 문서가 복사본의 그 화면이고, 보이고, 사용자가 아직 만지지 않았을 때만
+        match page::metrics(&self.cdp, session, tab).await {
+            Ok(m) if m.visible && controls::same_page(&src.orig, &m.href) && !m.user_acted => {}
+            _ => {
+                crate::trace::log(format!("cover {tab}: {} key(s) typed on the copy with no field not replayed: the tab was hidden, left the page or was used first", keys.len()));
+                return false;
+            }
+        }
+        if rx.is_none() {
+            *rx = Some(self.cdp.subscribe());
+        }
+        let ok = self.press_live_keys(tab, session, &keys, false).await;
+        crate::trace::log(format!(
+            "cover {tab}: {} key(s) typed on the copy with no field {}",
+            keys.len(),
+            if ok { "sent to the live page" } else { "not replayed: a field on the live page has the focus" }
+        ));
+        ok
+    }
+
+    /// 복사본(덮개)에서 iframe 상자 안을 누른 것(`Cover::frame_click`)을 되살린 페이지에서 한 번 누른다: 같은 주소(출처·경로·질의, 조각은 뺀다)의 프레임이 하나 있고
+    /// 그 상자가 동결 때 자리에서 8px 안이면(위치 맞추기가 끝났다) 그 프레임 안의 같은 자리에 진짜 마우스 눌림을 보낸다(다른 사이트 프레임은 스크립트로 누를 수 없다).
+    /// 그 뒤에 누른 것이 없고 앞의 눌림을 모두 다시 눌렀을 때만이다. 아니면 되살리기만 하고 까닭을 적는다. 눌렀으면 true.
+    async fn replay_frame_click(&self, tab: &str, session: &str, src: &Src, rp: &Replayed, rx: &mut Option<Receiver<Event>>) -> bool {
+        let job = {
+            let mut st = self.st.lock().unwrap();
+            let Some(c) = st.cover.get_mut(tab).filter(|c| c.phase == Phase::Replay) else { return false };
+            let Some((i, x, y, at)) = c.frame_click.take() else { return false };
+            if at < c.clicks.len() || !rp.complete || rp.broken {
+                crate::trace::log(format!("cover {tab}: the click inside a frame on the copy not replayed: {}", if at < c.clicks.len() { "a click came after it" } else { "an earlier click was not replayed" }));
+                return false;
+            }
+            c.frames.get(i).cloned().map(|f| (f, x, y))
+        };
+        let Some((f, x, y)) = job else { return false };
+        match page::metrics(&self.cdp, session, tab).await {
+            Ok(m) if m.visible && controls::same_page(&src.orig, &m.href) && !m.user_acted => {}
+            _ => {
+                crate::trace::log(format!("cover {tab}: the click inside a frame on the copy not replayed: the tab was hidden, left the page or was used first"));
+                return false;
+            }
+        }
+        // 프레임 안의 문서가 다 읽힐 때까지(최상위 문서의 `complete`는 그 안의 프레임이 다 읽힌 뒤다) 기다린다: 빈 프레임을 누르지 않는다
+        let arg = [serde_json::to_value(&f).unwrap_or(Value::Null), json!(x), json!(y)];
+        let t0 = std::time::Instant::now();
+        let r = loop {
+            let r = page::call_top(&self.cdp, session, tab, FRAME_AT, &arg).await.unwrap_or(Value::Null);
+            if r["wait"] != true || t0.elapsed() >= Duration::from_secs(8) {
+                break r;
+            }
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        };
+        let (Some(vx), Some(vy)) = (r.pointer("/at/0").and_then(Value::as_f64), r.pointer("/at/1").and_then(Value::as_f64)) else {
+            crate::trace::log(format!("cover {tab}: the click inside a frame on the copy not replayed: {}", r.get("why").and_then(Value::as_str).unwrap_or("unknown")));
+            return false;
+        };
+        if rx.is_none() {
+            *rx = Some(self.cdp.subscribe());
+        }
+        let _ = page::call_top(&self.cdp, session, tab, crate::copy_link::POINTER_PASS, &[json!(true)]).await;
+        let mut ok = true;
+        for (t, b, n) in [("mouseMoved", "none", 0), ("mousePressed", "left", 1), ("mouseReleased", "left", 0)] {
+            let p = json!({ "type": t, "x": vx, "y": vy, "button": b, "buttons": n, "clickCount": if t == "mouseMoved" { 0 } else { 1 } });
+            ok &= self.cdp.page(session, "Input.dispatchMouseEvent", p).await.is_ok();
+            if t == "mouseMoved" && !self.press_still(tab, session, vx, vy, "the click inside a frame").await {
+                ok = false;
+                break;
+            }
+        }
+        let _ = page::call_top(&self.cdp, session, tab, crate::copy_link::POINTER_PASS, &[json!(false)]).await;
+        crate::trace::log(format!("cover {tab}: the click inside a frame on the copy pressed in the same frame of the live page: {ok}"));
+        ok
+    }
+
+    /// 되살린 페이지(덮개 아래)에 진짜 키(신뢰된 `Input.dispatchKeyEvent`)를 차례로 한 번씩 누른다. 그동안 덮개는 진짜 키를 막지 않는다(`st.pass`).
+    /// `field`면 붙들어 둔 글자 칸(`__trTarget`)에 아직 초점이 있을 때만, 아니면 글자 칸에 초점이 없을 때만 누른다. 눌렀으면 true.
+    pub(crate) async fn press_live_keys(&self, tab: &str, session: &str, keys: &[LiveKey], field: bool) -> bool {
+        // 키마다 다시 확인한다: 앞의 키(Tab·단축키)가 초점을 글자 칸으로 옮기거나 문서를 옮겼으면 나머지는 누르지 않는다
+        let tok = format!("{:x}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_nanos()));
+        let tok = if field { Value::Null } else { json!(tok) };
+        let mut ok = true;
+        for (i, k) in keys.iter().enumerate() {
+            let r = page::call_top(&self.cdp, session, tab, KEY_PASS, &[json!(true), json!(field), tok.clone(), json!(i == 0)]).await;
+            if r.ok().and_then(|v| v.as_bool()) != Some(true) {
+                if i > 0 {
+                    crate::trace::log(format!("cover {tab}: {} of {} key(s) replayed: the page moved the focus to a field or left the document", i, keys.len()));
+                }
+                ok = i > 0 && ok;
+                break;
+            }
+            for p in k.events() {
+                ok &= self.cdp.page(session, "Input.dispatchKeyEvent", p).await.is_ok();
+            }
+        }
+        let _ = page::call_top(&self.cdp, session, tab, KEY_PASS, &[json!(false), json!(false), Value::Null, json!(false)]).await;
+        ok
     }
 
     /// 쳐 둔 글자를 넣은 칸을 페이지가 같은 자리의 새 칸으로 바꿔 끼우는지 1.5초 동안 본다(`controls::TYPE_FOLLOW`). 넣은 글은 덮개의 것(`Cover::inserted`)을 그때그때 읽는다.
@@ -2569,7 +2916,7 @@ impl Inner {
         let mut all = String::new();
         for _ in 0..10 {
             tokio::time::sleep(Duration::from_millis(150)).await;
-            if let Some((_, s)) = self.st.lock().unwrap().cover.get(tab).and_then(|c| c.inserted.clone()) {
+            if let Some((.., s)) = self.st.lock().unwrap().cover.get(tab).and_then(|c| c.inserted.clone()) {
                 all = s;
             }
             if all.is_empty() {
@@ -2693,6 +3040,21 @@ mod tests {
         // 빈 곳을 눌러 칸을 떠났다
         d.drop_typed();
         assert_eq!((d.typing_lost_at, d.focus), (Some(1), None));
+    }
+
+    /// 글자 뒤에 윗글쇠와 함께 친 엔터(채팅 입력창의 줄바꿈)는 윗글쇠를 붙여 누른다. 그냥 엔터는 그대로다.
+    #[test]
+    fn shift_enter_after_typed_text_is_replayed_with_shift() {
+        let ctl = Control { k: Kind::Text, ..Default::default() };
+        for (shift, mods) in [(true, 8), (false, 0)] {
+            let mut c = Cover::new("c".into(), "http://a/".into(), vec![ctl.clone()]);
+            c.press(0, 1000);
+            c.key("a", true, false, 1100);
+            c.key("Enter", true, shift, 1200);
+            assert!(c.typed.entered());
+            let key = super::LiveKey::from_key("Enter", c.typed.enter_shift()).unwrap();
+            assert!(key.events().iter().all(|e| e["modifiers"] == mods), "shift {shift}: {:?}", key.events());
+        }
     }
 
     #[test]

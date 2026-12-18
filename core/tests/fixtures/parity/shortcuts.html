@@ -1,0 +1,13 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}input{font:20px sans-serif}</style><title>shortcuts</title>
+<p style="margin:40px"><a id="first" href="/parity/dest.html?from=first">First story</a> <a id="second" href="/parity/dest.html?from=second">Second story</a></p>
+<p style="margin:40px"><input id="search" autocomplete="off" placeholder="Search"></p>
+<script>
+let j = 0;
+document.addEventListener('keydown', (ev) => {
+  const a = document.activeElement;
+  if (a && a.tagName === 'INPUT') return;
+  if (ev.key === 'j') j++;
+  if (ev.key === '/') { ev.preventDefault(); document.getElementById('search').focus(); }
+});
+window.S = () => ({ j, active: (document.activeElement && (document.activeElement.id || document.activeElement.tagName)) || '', search: document.getElementById('search').value });
+</script>

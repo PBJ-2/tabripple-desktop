@@ -131,3 +131,28 @@ async fn page_scripts_are_planted_in_every_tab_and_a_failed_one_does_not_block_a
     // 설정 사본에는 실리지 않는다(주기마다 복사되는 값에 큰 글을 싣지 않는다)
     assert!(ctl.settings().page_scripts.is_empty());
 }
+
+/// 개발자 도구 화면(`devtools://`)에는 도구를 심지 않는다: 직접 붙이지도 다시 붙여 보지도 않고, 자동 붙이기로 멈춘 채 붙어 오면 출발만 시킨다.
+/// 표에는 남아 도구가 보는 탭을 지킨다. 예전에는 입력 추적 도구가 개발자 도구 안의 누름마다 수만 개의 노드를 훑어 개발자 도구가 굼떴다.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn devtools_screens_are_listed_but_never_tooled() {
+    use serde_json::json;
+    const DT: &str = "devtools://devtools/bundled/devtools_app.html?remoteBase=x&targetType=tab&can_dock=true";
+    let (fb, ctl) = start(|fb| {
+        fb.add_page("T1", "https://a.example/", "A");
+        fb.add_page("D1", DT, "DevTools");
+    })
+    .await;
+    assert!(until(|| ctl.list_tabs().iter().any(|t| t.id == "T1" && t.attached), 5).await);
+    // 제품의 브라우저 수준 자동 붙이기처럼 멈춘 채 붙어 온 개발자 도구 화면
+    fb.emit(None, "Target.attachedToTarget", json!({ "sessionId": "DS", "waitingForDebugger": true,
+        "targetInfo": { "targetId": "D1", "type": "page", "title": "DevTools", "url": DT, "attached": true } }));
+    assert!(until(|| fb.calls("Runtime.runIfWaitingForDebugger").iter().any(|q| q.session.as_deref() == Some("DS")), 5).await, "a paused DevTools screen must be resumed");
+    // 다시 붙여 보는 주기(`retry_attach`)가 여러 번 돌 시간
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert!(!fb.calls("Target.attachToTarget").iter().any(|q| q.params["targetId"] == "D1"), "the controller attached to the DevTools screen itself");
+    let tooling = ["Page.enable", "Network.enable", "Runtime.addBinding", "Page.addScriptToEvaluateOnNewDocument", "Target.setAutoAttach"];
+    let sent: Vec<String> = tooling.iter().flat_map(|m| fb.calls(m)).filter(|q| q.session.as_deref() == Some("DS")).map(|q| q.method).collect();
+    assert!(sent.is_empty(), "tooling reached the DevTools screen: {sent:?}");
+    assert!(ctl.list_tabs().iter().any(|t| t.id == "D1" && !t.attached), "the DevTools screen stays in the table: {:?}", ctl.list_tabs());
+}

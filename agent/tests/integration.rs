@@ -3451,9 +3451,11 @@ impl PageServer for SettingsFetch {
     }
 
     fn attach<'a>(&'a self, cdp: &'a Cdp, session: &'a str) -> std::pin::Pin<Box<dyn Future<Output = tabripple_core::error::Result<()>> + Send + 'a>> {
+        // 부르는 즉시 보낸다(`PageServer::attach`): 멈춰 선 채 붙은 페이지는 답을 기다리지 않고 출발한다
+        let patterns = json!([{ "urlPattern": format!("{}*", self.inner.base()) }, { "urlPattern": format!("{SB}*") }]);
+        let reply = cdp.page_now(session, "Fetch.enable", json!({ "patterns": patterns }));
         Box::pin(async move {
-            let patterns = json!([{ "urlPattern": format!("{}*", self.inner.base()) }, { "urlPattern": format!("{SB}*") }]);
-            cdp.page(session, "Fetch.enable", json!({ "patterns": patterns })).await?;
+            reply.await?;
             Ok(())
         })
     }

@@ -1,0 +1,12 @@
+<!doctype html><meta charset="utf-8"><script src="/parity/parity.js"></script><style>body{margin:0;font:20px sans-serif}a,button,.b{font:20px sans-serif}</style><title>spa</title>
+<nav style="margin:40px"><a data-p="home" href="/parity/spa.html" data-link>Home</a> | <a data-p="about" href="/parity/spa/about" data-link>About us</a></nav><main id="view" style="margin:40px">home view</main>
+<script>
+window.S = () => ({ view: document.getElementById("view").textContent });
+document.addEventListener("click", (e) => {
+  const a = e.target.closest("a[data-link]");
+  if (!a || e.defaultPrevented || e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey) return;
+  e.preventDefault();
+  history.pushState({}, "", a.getAttribute("href"));
+  document.getElementById("view").textContent = a.pathname.endsWith("/about") ? "about view" : "home view";
+});
+</script>

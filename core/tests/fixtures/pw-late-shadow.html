@@ -1,0 +1,69 @@
+<!doctype html><meta charset="utf-8"><title>pw-late-shadow</title>
+<body style="margin:0"><p>password fields built after load inside open shadow roots, each with a reveal button</p>
+<script>
+// 시험이 `build()`를 부를 때 만든다(문서가 다 불러와지고 사용자가 한 번 누른 뒤): 도구가 불러올 때 훑는 것(`scanPw`)과 첫 누름에 적는 것(`takeAct`)에는 없던 칸이다.
+// A: 보기 단추가 같은 shadow root 안에 있다. B: 보기 단추가 밖(light DOM)에서 호스트 안으로 끼워진다(slot, Material 글 칸처럼).
+const flip = (i) => { i.type = i.type === 'password' ? 'text' : 'password'; };
+const build = () => {
+  for (const [name, top] of [['a', 20], ['b', 120]]) {
+    const host = document.createElement('div');
+    host.id = 'host-' + name;
+    host.style.cssText = 'position:absolute;left:20px;width:400px;height:40px;top:' + top + 'px';
+    document.body.append(host);
+    const r = host.attachShadow({ mode: 'open' });
+    r.innerHTML = "<style>input{position:absolute;left:0;top:0;width:200px;height:30px}button{position:absolute;left:220px;top:0;width:80px;height:30px}::slotted(button){position:absolute;left:220px;top:0;width:80px;height:30px}</style>"
+      + "<input type='password'>" + (name === 'a' ? "<button>show</button>" : "<slot></slot>");
+    if (name === 'a') r.querySelector('button').onclick = () => flip(r.querySelector('input'));
+    else { const b = document.createElement('button'); b.textContent = 'show'; b.onclick = () => flip(r.querySelector('input')); host.append(b); }
+  }
+  document.title = 'built';
+};
+// C: "보기"가 다른 컴포넌트(shadow root)의 네이티브 체크박스이고 스페이스 키로 켠다. 시험이 직전에 누른 뒤 `buildC()`를 부른다.
+const buildC = () => {
+  const mk = (id, top, html) => {
+    const host = document.createElement('div');
+    host.id = id;
+    host.style.cssText = 'position:absolute;left:20px;width:400px;height:40px;top:' + top + 'px';
+    document.body.append(host);
+    const r = host.attachShadow({ mode: 'open' });
+    r.innerHTML = html;
+    return r;
+  };
+  const field = mk('host-c', 220, "<input type='password'>");
+  const box = mk('host-c-box', 260, "<input type='checkbox'>");
+  box.querySelector('input').onchange = () => flip(field.querySelector('input'));
+  document.title = 'built-c';
+};
+// D: 다 불러온 뒤 문서에 들어온 컴포넌트(shadow root) 안에, 그 뒤 따로 넣은 다른 컴포넌트의 비밀번호 칸. "보기"는 문서(light DOM)의 단추라
+// 그 누름의 경로에 칸의 shadow root가 없다. 그 문서의 첫 누름이 "보기"다: 칸은 shadow root를 지켜보다가 새로 들어온 것으로 적혀 있어야 한다.
+const buildD = () => {
+  const outer = document.createElement('div');
+  outer.id = 'host-d-outer';
+  outer.style.cssText = 'position:absolute;left:20px;width:400px;height:40px;top:320px';
+  document.body.append(outer);
+  outer.attachShadow({ mode: 'open' }).innerHTML = "<div class='slot'></div>";
+  const b = document.createElement('button');
+  b.id = 'reveal-d';
+  b.textContent = 'show';
+  b.style.cssText = 'position:absolute;left:260px;top:320px;width:80px;height:30px';
+  b.onclick = () => { const i = document.getElementById('host-d-outer').shadowRoot.querySelector('.inner').shadowRoot.querySelector('input'); flip(i); };
+  document.body.append(b);
+  document.title = 'built-d';
+};
+const buildD2 = () => {
+  const inner = document.createElement('div');
+  inner.className = 'inner';
+  document.getElementById('host-d-outer').shadowRoot.querySelector('.slot').append(inner);
+  inner.attachShadow({ mode: 'open' }).innerHTML = "<input type='password' style='position:absolute;left:0;top:0;width:200px;height:30px'>";
+  document.title = 'built-d2';
+};
+// E: 처음부터 문서에 있던 요소(`host-e`)에 다 불러온 뒤 `attachShadow`를 부르고 그 안에 비밀번호 칸을 넣는다(문서에는 노드 추가 기록이 없다). 그 뒤 따로 문서가 바뀐다(`buildE2`).
+// "보기"는 문서(light DOM)의 단추라 그 누름의 경로에 칸의 shadow root가 없다.
+const buildE = () => {
+  document.getElementById('host-e').attachShadow({ mode: 'open' }).innerHTML = "<input type='password' style='position:absolute;left:0;top:0;width:200px;height:30px'>";
+  document.title = 'built-e';
+};
+const buildE2 = () => { document.body.append(document.createElement('i')); document.title = 'built-e2'; };
+</script>
+<div id="host-e" style="position:absolute;left:20px;top:380px;width:200px;height:30px"></div>
+<button id="reveal-e" style="position:absolute;left:260px;top:380px;width:80px;height:30px" onclick="const i = document.getElementById('host-e').shadowRoot.querySelector('input'); flip(i)">show</button>

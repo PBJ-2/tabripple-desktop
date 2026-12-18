@@ -591,6 +591,36 @@ async fn abort_when_leased_before_replace(fx: &Arc<Fixtures>) -> Res {
     Ok("a lease taken during the last wait before the replace (even a short one that ended) aborts that freeze; the next one succeeds".into())
 }
 
+/// `target=_blank` 링크로 연 새 탭(암묵적 `noopener`: 다른 프로세스에서 새로 뜬다)은 도구가 문서의 첫 스크립트보다 먼저 깔린 채로 곧바로 그려진다.
+/// 예전에는 도구를 심는 명령의 답을 하나씩 기다렸는데, 이런 페이지는 출발하기 전에는 `Page.enable`에 답하지 않아 출발 한도(`RESUME_BOUND`, 1.2초)를 꼬박 멈춰 섰다
+/// (첫 그림 약 1240ms, 크롬만으로는 약 60ms). 첫 스크립트가 격리 세계의 탐침에 도구(`TRACKER`, `VIS_HOOK`)가 이 문서에 깔렸는지 묻는다.
+async fn a_target_blank_new_tab_has_its_hooks_before_its_first_script(fx: &Arc<Fixtures>) -> Res {
+    let probe = "addEventListener('trprobe', (e) => { if (globalThis.__trBase && globalThis.__trDoc === document && globalThis.__trVisOn) e.preventDefault(); }, true);";
+    let e = Env::new(fx, |s| s.page_scripts = vec![probe.into()]).await;
+    let a = e.open("plain.html?opener").await;
+    e.ctl.activate(&a).await.map_err(err)?;
+    let epoch_ms = || std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
+    let mut paints = Vec::new();
+    for i in 0..3 {
+        let url = e.fx.url(&format!("noopener-child.html?n={i}"));
+        e.eval(&a, &format!("(() => {{ const l = document.createElement('a'); l.href = {url:?}; l.target = '_blank'; l.textContent = 'open'; l.style = 'position:fixed;left:0;top:0;width:300px;height:100px;display:block;z-index:9'; document.body.append(l); }})()")).await;
+        let t0 = epoch_ms();
+        e.click(&a, 50.0, 50.0).await;
+        let find = || e.ctl.list_tabs().into_iter().find(|t| t.url == url).map(|t| t.id);
+        ensure(wait_for(10_000, || async { find().is_some() }).await, format!("open {i}: the link opened no tab"))?;
+        let child = find().unwrap_or_default();
+        ensure(wait_for(10_000, || async { e.eval(&child, "!!window.__fcp").await == json!(true) }).await, format!("open {i}: the new tab never painted"))?;
+        ensure(e.eval(&child, "window.__hooked").await == json!(true), format!("open {i}: the page's first script ran before the hooks were in place"))?;
+        let fcp = e.eval(&child, "window.__fcp").await.as_f64().unwrap_or(f64::MAX);
+        paints.push(fcp - t0);
+        e.cdp.browser("Target.closeTarget", json!({ "targetId": child })).await.map_err(err)?;
+        sleep(200).await;
+    }
+    // 출발 한도(1200ms)의 절반보다 훨씬 빨라야 한다
+    ensure(paints.iter().all(|ms| *ms < 600.0), format!("first paint after the click took {paints:?} ms"))?;
+    Ok(format!("hooks were in place before the first script in 3/3 new tabs; first paint {:?} ms after the click", paints.iter().map(|m| m.round()).collect::<Vec<_>>()))
+}
+
 /// 도구가 늦게 심긴 팝업(느린 붙이기 때문에 먼저 출발)은 동결하지 않고, 다음 이동부터는 도구가 처음부터 돌아 일반 규칙을 따른다.
 /// 소리는 페이지 밖에서 보므로 늦게 붙어도 놓치지 않는다(입력 추적기만 늦는다).
 async fn late_hook_popup_is_not_frozen(fx: &Arc<Fixtures>) -> Res {
@@ -1214,6 +1244,23 @@ async fn site_prefilled_fields_do_not_block(fx: &Arc<Fixtures>) -> Res {
     frozen_info(&e.freeze_after_hiding(&a).await).map_err(|m| format!("autocomplete=off prefilled box in a back_forward document: {m}"))?;
     notes.push("autocomplete=off box in a back_forward document: frozen");
     Ok(notes.join("; "))
+}
+
+/// 사이트가 미리 채운 비밀번호 칸(이름에는 비밀 낱말이 없다)을 "보기" 단추가 `type=text`로 바꿔도 동결 때 그 값을 복사본(layers)에 적지 않는다.
+async fn a_revealed_prefilled_password_value_is_not_stored(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |_| {}).await;
+    let a = e.open("slow/prefilled-reveal.html?ms=900").await;
+    e.ctl.activate(&a).await.map_err(err)?;
+    sleep(400).await;
+    e.click_at(&a, &center_of("b")).await;
+    sleep(300).await;
+    ensure(e.eval(&a, "document.getElementById('f1').type+':'+document.getElementById('f1').value").await == json!("text:Zq9-prefilled-pw"), "the fixture did not reveal the prefilled password")?;
+    let (copy, ..) = frozen_info(&e.freeze_after_hiding(&a).await)?;
+    let store = tabripple_core::store::Store::open(&e.data.join("copies"), e.ctl.vault()).map_err(err)?;
+    let layers = store.layers(&copy).ok_or("no layers in the stored copy")?;
+    let json = serde_json::to_string(&layers).map_err(err)?;
+    ensure(json.contains("field1") && !json.contains("Zq9"), format!("layers: {json}"))?;
+    Ok("the revealed password field is in the copy's layers without its value".into())
 }
 
 /// 사용자가 단추를 눌러(사용자 활성) 사이트가 비어 있던 칸에 글을 채우게 했다(상용구 답장): 칸에 직접 치지 않았어도 사용자가 고른 글이라 입력 중이다.
@@ -4541,7 +4588,7 @@ async fn a_click_on_the_label_of_an_html_copy_field_presses_the_field_once(fx: &
 }
 
 /// 화면에 고정된 도구 단추 "Save"를 복사본에서 눌렀는데 되살린 페이지에서 같은 id·자리의 그 단추가 "Remove from saved"(눌린 상태)가 됐으면 누르지 않고 까닭을 남긴다.
-/// 알림 수만 바뀐 단추("Notifications (3)" → "(4)")도 이름이 바뀐 것이라 누르지 않는다(숫자는 "Delete 12 items"·"Seat 14"처럼 무엇을 누르는지를 가르기도 한다).
+/// 알림 수만 바뀐 단추("Notifications (3)" → "(4)", 같은 요소)는 같은 단추라 누른다(괄호 안의 수만 알림 수로 본다: "Delete 12 items"·"Seat 14"의 숫자는 이름이다).
 async fn a_copy_click_on_a_button_whose_name_and_state_changed_is_not_replayed(fx: &Arc<Fixtures>) -> Res {
     let mut out = Vec::new();
     for kind in BOTH_KINDS {
@@ -4557,10 +4604,42 @@ async fn a_copy_click_on_a_button_whose_name_and_state_changed_is_not_replayed(f
         k1_revived(&e, &a, &url, mark).await?;
         let r = counters(&e, &a).await;
         let now = e.eval(&a, "document.getElementById('nt').textContent").await;
-        ensure(r["nt"] == 0 && now == json!("Notifications (4)"), format!("{kind:?} copy, counter: {r}, {now}; {}", trace_since(mark)))?;
+        ensure(r["nt"] == 1 && now == json!("Notifications (4)"), format!("{kind:?} copy, counter: {r}, {now}; {}", trace_since(mark)))?;
         out.push(format!("{kind:?}: nt {}", r["nt"]));
     }
     Ok(format!("a click on a button whose name and pressed state changed was not replayed: {}", out.join(" / ")))
+}
+
+/// 이름에 해가 든 단추 둘("Inbox 2025 (3)"·"Inbox 2026 (8)") 가운데 누른 "Inbox 2025 (3)"이 되살린 페이지에서 "Inbox 2025 (4)"가 됐으면 알림 수만 바뀐 같은 단추라 누른다
+/// (이름 끝의 해를 수로 보고 빼면 둘이 같아져 같은 종류가 둘이라고 버렸다: 빼는 것은 괄호 안의 수와 배지 요소뿐이다).
+async fn a_copy_click_on_a_button_with_a_year_in_its_name_is_replayed_when_only_its_count_changed(fx: &Arc<Fixtures>) -> Res {
+    let mut out = Vec::new();
+    for kind in BOTH_KINDS {
+        let (e, a, url, mark) = copy_as(fx, kind, format!("{PICK}&k=ib&ib=1")).await?;
+        e.click(&a, 675.0, 638.0).await;
+        k1_revived(&e, &a, &url, mark).await?;
+        let r = counters(&e, &a).await;
+        let now = e.eval(&a, "document.querySelector('.ib').textContent").await;
+        ensure(r["ib"] == 1 && now == json!("Inbox 2025 (4)"), format!("{kind:?} copy, counter: {r}, {now}; {}", trace_since(mark)))?;
+        out.push(format!("{kind:?}: ib {}", r["ib"]));
+    }
+    Ok(format!("a click on a button with a year in its name was replayed after only its count changed: {}", out.join(" / ")))
+}
+
+/// 번호가 이름에 든 단추 여럿("Seat (13)"·"Seat (14)"·"Seat (15)") 가운데 복사본에서 누른 "Seat (14)"가 되살린 페이지에서 같은 자리의 "Seat (41)"이 됐으면 알림 수가 아니라 다른 좌석이다:
+/// 누르지 않고 까닭을 남긴다(수를 뺀 이름이 페이지에서 하나뿐인 "Notifications (3)"은 누른다: 위의 시험).
+async fn a_copy_click_on_one_of_many_numbered_buttons_is_not_replayed_when_its_number_changed(fx: &Arc<Fixtures>) -> Res {
+    let mut out = Vec::new();
+    for kind in BOTH_KINDS {
+        let (e, a, url, mark) = copy_as(fx, kind, format!("{PICK}&k=seat&seat=1")).await?;
+        e.click(&a, 750.0, 538.0).await;
+        k1_revived(&e, &a, &url, mark).await?;
+        let r = counters(&e, &a).await;
+        let log = trace_since(mark);
+        ensure(r["seat"] == 0 && log.contains("not replayed: name changed"), format!("{kind:?} copy: {r}; {log}"))?;
+        out.push(format!("{kind:?}: seat {}", r["seat"]));
+    }
+    Ok(format!("a numbered button among many was not replayed after its number changed: {}", out.join(" / ")))
 }
 
 /// 복사본의 목록 상자(`select multiple`)에서 누른 항목이 되살린 페이지에서 골라진다(그 자리의 항목, change 한 번).
@@ -5199,6 +5278,19 @@ async fn edit_shortcuts_on_a_copy_revive_the_page(fx: &Arc<Fixtures>) -> Res {
         notes.push(format!("{name} revived the page and changed nothing"));
     }
     Ok(notes.join("; "))
+}
+
+/// 복사본에서 칸 없이 친 키(`/`, `x`)를 되살린 뒤 누를 때, 앞의 `/`가 사이트 단축키로 초점을 비밀번호 칸에 옮겼으면 그 뒤의 `x`는 누르지 않는다.
+async fn replayed_shortcut_keys_stop_when_a_key_moved_the_focus_into_a_field(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |s| s.dwell_revive_ms = 0).await;
+    let (id, url, mark) = controls_copy(&e, "k=slashpw&slashpw=1", 500).await?;
+    sleep(1200).await;
+    e.press_keys(&id, "/x").await;
+    ensure(wait_for(20_000, || async { revived_and_uncovered(&e, &id, &url).await }).await, format!("never revived; {}", trace_since(mark)))?;
+    sleep(1500).await;
+    let v = e.eval(&id, "JSON.stringify({pw:document.getElementById('pw').value,focus:document.activeElement.id})").await;
+    ensure(v == json!("{\"pw\":\"\",\"focus\":\"pw\"}"), format!("a key was typed after the focus moved into a field: {v}; {}", trace_since(mark)))?;
+    Ok(format!("the shortcut moved the focus to the password field and the next key was not typed: {v}"))
 }
 
 /// 메모리: 무거운 동결 탭 3개를 차례로 열어 5초 보고 난 뒤의 렌더러 메모리. 제품 기본(보기만: 렌더러는 복사본 화면뿐)과 옛 동작(보자마자 되살림: 진짜 페이지의 렌더러)을 견준다.
@@ -5893,6 +5985,92 @@ async fn revive_never_types_into_a_password_field(fx: &Arc<Fixtures>) -> Res {
     Ok(format!("nothing typed toward the password field was replayed: {v}"))
 }
 
+/// 문서를 처음 누른 뒤 열린 shadow root 안에 생긴 비밀번호 칸은, 그 칸이 한 번도 눌리거나 친 적 없이 "보기" 단추가 `type`을 `text`로 바꿔도 비밀번호 칸으로 남는다
+/// (그 뒤에 친 글이 서명으로만 기록되고 그대로 적히지 않는다). 단추가 shadow root 안에 있든 밖에서 끼워졌든(slot) 그 누름의 경로에 칸의 shadow root가 있다. 변형 c는 다른 컴포넌트의 체크박스를 스페이스로 켠다.
+/// 변형 d는 다 불러온 뒤 들어온 컴포넌트 안에 따로 넣은 칸을, 경로에 그 칸의 shadow root가 없는 문서의 단추로 그 문서의 첫 누름에 보인다(문서를 훑지 않고 지켜본 shadow root로 찾는다).
+async fn a_late_shadow_password_field_stays_a_password_after_its_reveal_button(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |_| {}).await;
+    let a = e.open("pw-late-shadow.html").await;
+    let s = e.session(&a).await;
+    e.ctl.activate(&a).await.map_err(err)?;
+    // 문서의 첫 누름(`takeAct`가 그때 있는 모든 칸을 적는다)을 먼저 보낸 뒤에 칸을 만든다
+    e.click(&a, 700.0, 300.0).await;
+    e.eval(&a, "build()").await;
+    ensure(e.eval(&a, "document.title").await == json!("built"), "the fixture did not build its fields")?;
+    let mut seen = Vec::new();
+    for (name, top) in [("a", 20.0), ("b", 120.0)] {
+        // 누르는 것은 "보기" 단추뿐이다(칸은 누르지 않는다): 칸을 누르면 그 누름이 칸을 먼저 적어 버린다
+        e.click(&a, 20.0 + 260.0, top + 15.0).await;
+        let host = format!("document.getElementById('host-{name}').shadowRoot.querySelector('input')");
+        ensure(e.eval(&a, &format!("{host}.type")).await == json!("text"), format!("variant {name}: the reveal button did not turn the field into text"))?;
+        e.eval(&a, &format!("{host}.focus()")).await;
+        e.type_text(&a, "hunter2xyz").await;
+        ensure(e.eval(&a, &format!("{host}.value")).await == json!("hunter2xyz"), format!("variant {name}: the text did not reach the field"))?;
+        let last = tabripple_core::page::eval_top(&e.cdp, &s, &a, &format!("String(globalThis.__trLast.get({host}))")).await.map_err(err)?;
+        let last = last.as_str().unwrap_or_default().to_string();
+        ensure(last.starts_with("pw:10:") && !last.contains("hunter2"), format!("variant {name}: the typed value was recorded as {last}"))?;
+        seen.push(format!("{name}: {last}"));
+    }
+    // C: 직전에 누른 직후 다른 컴포넌트에 만든 칸을, 네이티브 체크박스를 스페이스(키보드)로 켜서 보인다: 그 키가 `type`을 바꾸기 전에 칸을 적어 둔다
+    e.click(&a, 700.0, 300.0).await;
+    e.eval(&a, "buildC()").await;
+    ensure(e.eval(&a, "document.title").await == json!("built-c"), "the fixture did not build variant c")?;
+    let host = "document.getElementById('host-c').shadowRoot.querySelector('input')";
+    e.eval(&a, "document.getElementById('host-c-box').shadowRoot.querySelector('input').focus()").await;
+    let s2 = e.session(&a).await;
+    for kind in ["keyDown", "keyUp"] {
+        let mut p = json!({ "type": kind, "key": " ", "code": "Space", "windowsVirtualKeyCode": 32 });
+        if kind == "keyDown" {
+            p["text"] = json!(" ");
+        }
+        e.cdp.page(&s2, "Input.dispatchKeyEvent", p).await.map_err(err)?;
+    }
+    ensure(wait_for(3000, || async { e.eval(&a, &format!("{host}.type")).await == json!("text") }).await, "variant c: Space on the checkbox did not turn the field into text")?;
+    e.eval(&a, &format!("{host}.focus()")).await;
+    e.type_text(&a, "hunter2xyz").await;
+    ensure(e.eval(&a, &format!("{host}.value")).await == json!("hunter2xyz"), "variant c: the text did not reach the field")?;
+    let last = tabripple_core::page::eval_top(&e.cdp, &s, &a, &format!("String(globalThis.__trLast.get({host}))")).await.map_err(err)?;
+    let last = last.as_str().unwrap_or_default().to_string();
+    ensure(last.starts_with("pw:10:") && !last.contains("hunter2"), format!("variant c: the typed value was recorded as {last}"))?;
+    seen.push(format!("c: {last}"));
+    // D: 새 문서(아직 아무도 누르지 않았다)에 다 불러온 뒤 컴포넌트를 넣고, 그 안에 따로 비밀번호 칸 컴포넌트를 넣는다. 문서의 첫 누름이 문서의 "보기" 단추다
+    let d = e.open("pw-late-shadow.html?d").await;
+    let sd = e.session(&d).await;
+    e.ctl.activate(&d).await.map_err(err)?;
+    e.eval(&d, "buildD()").await;
+    e.eval(&d, "buildD2()").await;
+    ensure(e.eval(&d, "document.title").await == json!("built-d2"), "the fixture did not build variant d")?;
+    let host = "document.getElementById('host-d-outer').shadowRoot.querySelector('.inner').shadowRoot.querySelector('input')";
+    e.click(&d, 300.0, 335.0).await;
+    ensure(e.eval(&d, &format!("{host}.type")).await == json!("text"), "variant d: the reveal button did not turn the field into text")?;
+    e.eval(&d, &format!("{host}.focus()")).await;
+    e.type_text(&d, "hunter2xyz").await;
+    ensure(e.eval(&d, &format!("{host}.value")).await == json!("hunter2xyz"), "variant d: the text did not reach the field")?;
+    let last = tabripple_core::page::eval_top(&e.cdp, &sd, &d, &format!("String(globalThis.__trLast.get({host}))")).await.map_err(err)?;
+    let last = last.as_str().unwrap_or_default().to_string();
+    ensure(last.starts_with("pw:10:") && !last.contains("hunter2"), format!("variant d: the typed value was recorded as {last}"))?;
+    seen.push(format!("d: {last}"));
+    // E: 처음부터 있던 요소에 늦게 붙인 shadow root(노드 추가 기록이 없다)는 그 뒤 문서가 바뀌고 한동안(2초 안팎) 놀 때 훑어 찾는다
+    let g = e.open("pw-late-shadow.html?e").await;
+    let sg = e.session(&g).await;
+    e.ctl.activate(&g).await.map_err(err)?;
+    e.eval(&g, "buildE()").await;
+    e.eval(&g, "buildE2()").await;
+    ensure(e.eval(&g, "document.title").await == json!("built-e2"), "the fixture did not build variant e")?;
+    sleep(3500).await;
+    let host = "document.getElementById('host-e').shadowRoot.querySelector('input')";
+    e.click(&g, 300.0, 395.0).await;
+    ensure(e.eval(&g, &format!("{host}.type")).await == json!("text"), "variant e: the reveal button did not turn the field into text")?;
+    e.eval(&g, &format!("{host}.focus()")).await;
+    e.type_text(&g, "hunter2xyz").await;
+    ensure(e.eval(&g, &format!("{host}.value")).await == json!("hunter2xyz"), "variant e: the text did not reach the field")?;
+    let last = tabripple_core::page::eval_top(&e.cdp, &sg, &g, &format!("String(globalThis.__trLast.get({host}))")).await.map_err(err)?;
+    let last = last.as_str().unwrap_or_default().to_string();
+    ensure(last.starts_with("pw:10:") && !last.contains("hunter2"), format!("variant e: the typed value was recorded as {last}"))?;
+    seen.push(format!("e: {last}"));
+    Ok(format!("a revealed late shadow password field is still recorded as a signature only ({})", seen.join(", ")))
+}
+
 /// 덮개가 올라가 있는 동안(본문이 늦게 온다) 한 눌림과 글자도 이어진다.
 async fn revive_keeps_input_made_under_the_cover(fx: &Arc<Fixtures>) -> Res {
     let e = Env::new(fx, |s| s.dwell_revive_ms = 150).await;
@@ -5928,6 +6106,68 @@ async fn revive_follows_a_plain_link_from_the_live_page(fx: &Arc<Fixtures>) -> R
     let r = support::requests("plain.html").into_iter().skip(n0).find(|r| r.query == "from-link").unwrap_or_default();
     ensure(r.referer.as_deref() == Some(url.as_str()) && r.site.as_deref() == Some("same-origin"), format!("the link did not go from the live page: {r:?}"))?;
     Ok(format!("link followed from the live page in {ms} ms while the page body takes 2500 ms (Referer {:?}, {:?})", r.referer, r.site))
+}
+
+/// 프레임 안 링크를 누른 복사본: 되살린 문서에서 프레임 위에 띠가 끼어 프레임이 밀려도(같은 주소의 프레임 문서가 하나뿐이다) 그 프레임의 링크를 누른다.
+/// 자리로만 가리면 밀린 프레임을 다른 프레임으로 보고 눌림을 버렸다(`copy_link`의 `inRecordedFrame`).
+async fn revive_follows_a_frame_link_after_a_banner_pushed_the_frame_down(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |s| s.dwell_revive_ms = 0).await;
+    let (id, url, mark) = page_copy(&e, "frame-shift.html", "k=fs&ins=1", 500).await?;
+    // 스크롤 1400에서 프레임(위 1440) 안의 링크(프레임 안 20px 아래, 왼쪽 20px)
+    e.click(&id, 95.0, 73.0).await;
+    ensure(wait_for(20_000, || async { revived_and_uncovered(&e, &id, &url).await }).await, "never revived")?;
+    let moved = wait_for(8000, || async { e.eval(&id, "frames[0].location.pathname+frames[0].location.search").await == json!("/plain.html?from-frame") }).await;
+    let at = e.eval(&id, "frames[0].location.pathname+frames[0].location.search").await;
+    ensure(moved && e.url_of(&id).await == url, format!("the frame is at {at}, the tab at {}; {}", e.url_of(&id).await, trace_since(mark)))?;
+    Ok(format!("the frame link was followed in its frame ({at}) although a banner pushed the frame down on the live page"))
+}
+
+/// 다른 문서로 가지 않는 링크("More", 빈 주소)가 되살린 문서에서 3초 동안 동결 때 자리에서 100px 떨어져 있다가 제자리로 와도 눌린다
+/// (자리를 잡는 중인 링크를 `LATE_RENDER`(1.5초)에서 버리지 않고 `SCRIPTED_WAIT`(6초)까지 본다). HTML 복사본의 링크 눌림이다.
+async fn revive_waits_for_a_local_link_that_is_still_settling(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |s| s.dwell_revive_ms = 0).await;
+    let mark = std::fs::metadata(revive_trace()).map(|m| m.len() as usize).unwrap_or(0);
+    let url = e.fx.url("slow/link-settle.html?ms=0&k=ls&settle=1");
+    let id = e.open_url(&url).await;
+    ensure(wait_for(10_000, || async { e.eval(&id, "!!window.R").await == json!(true) }).await, "the page did not load")?;
+    e.eval(&id, "scrollTo(0,1400)").await;
+    sleep(500).await;
+    frozen_info(&e.freeze_after_hiding(&id).await)?;
+    e.ctl.activate(&id).await.map_err(err)?;
+    let html_copy = "document.readyState === 'complete' && !!document.querySelector('base[href]')";
+    let mut opened = false;
+    for _ in 0..10 {
+        if wait_for(2000, || async { e.eval(&id, html_copy).await == json!(true) }).await {
+            opened = true;
+            break;
+        }
+        e.eval(&id, "location.reload()").await;
+    }
+    ensure(opened, format!("the copy never opened as the html copy: {}", e.url_of(&id).await))?;
+    sleep(800).await;
+    e.click_at(&id, "(() => { const r = document.getElementById('more').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()").await;
+    ensure(wait_for(20_000, || async { revived_and_uncovered(&e, &id, &url).await }).await, format!("never revived: {}", trace_since(mark)))?;
+    ensure(wait_for(9000, || async { counters(&e, &id).await["more"] == json!(1) }).await, format!("the link was not pressed: {}; {}", counters(&e, &id).await, trace_since(mark)))?;
+    sleep(1500).await;
+    let r = counters(&e, &id).await;
+    ensure(r["more"] == json!(1), format!("counters {r}"))?;
+    Ok(format!("the settling link was pressed once: {r}"))
+}
+
+/// HTML 복사본에서 초점을 둔 줄 바꿈 링크를 Enter로 누르면 그 링크를 누른 것이다: 그 링크의 상자 가운데는 줄 사이 빈틈이고 거기에 같은 주소의 새 탭 링크가 있어도
+/// (상자 가운데를 보내면 그 링크로 맞춰 새 탭으로 열었다) 첫 줄 사각형의 가운데를 보내므로 같은 탭에서 간다.
+async fn enter_on_a_wrapped_html_copy_link_follows_that_link_not_a_twin_in_its_gap(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |s| s.dwell_revive_ms = 0).await;
+    let (id, _) = html_copy_of(&e, "wrapped-twin.html").await?;
+    let before = e.ctl.list_tabs().len();
+    ensure(e.eval(&id, "document.getElementById('w').getClientRects().length").await == json!(2), "the link does not wrap over two lines")?;
+    e.eval(&id, "document.getElementById('w').focus()").await;
+    e.press_named_key(&id, "Enter", 13).await;
+    let want = e.orig("plain.html?from-wrap");
+    ensure(wait_for(10_000, || async { e.url_of(&id).await == want }).await, format!("the tab did not go to the link: {}; tabs {:?}", e.url_of(&id).await, e.ctl.list_tabs().iter().map(|t| &t.url).collect::<Vec<_>>()))?;
+    sleep(800).await;
+    ensure(e.ctl.list_tabs().len() == before, format!("another tab was opened: {:?}", e.ctl.list_tabs().iter().map(|t| &t.url).collect::<Vec<_>>()))?;
+    Ok("Enter on the wrapped link went to its address in the same tab".into())
 }
 
 /// `rows.html`(줄마다 같은 이름의 Delete·Star 단추)의 복사본에서 맨 윗줄 A의 단추(`x`: Delete 150, Star 300)를 누르고 되살린 뒤의 카운터.
@@ -6777,7 +7017,8 @@ async fn page_targets(e: &Env) -> Vec<(String, String)> {
 /// 탭 `id`에서 목적지 표지가 `c`인 링크(문서 차례로 첫 것)를 그 방법(CDP 수정 키: 1 Alt, 2 Ctrl, 4 Cmd, 8 Shift, 단추)으로 신뢰된 입력으로 누르기만 한다.
 async fn send_link_press(e: &Env, id: &str, c: &str, modifiers: i64, button: &str) -> Result<(), String> {
     let find = format!(
-        "(() => {{ const a = [...document.querySelectorAll('a[href]')].find((a) => a.href.endsWith('c={c}')); if (!a) return null; \
+        "(() => {{ const roots = [document], all = []; for (const r of roots) for (const n of r.querySelectorAll('*')) {{ if (n.shadowRoot) roots.push(n.shadowRoot); if (n.matches('a[href]')) all.push(n); }} \
+const a = all.find((a) => a.href.endsWith('c={c}')); if (!a) return null; \
 const r = a.getBoundingClientRect(); return {{ x: r.left + Math.min(r.width / 2, 30), y: r.top + r.height / 2 }}; }})()"
     );
     let p = e.eval(id, &find).await;
@@ -7180,7 +7421,8 @@ async fn space_on_the_cover_while_a_link_loads_does_not_scroll_the_next_page(fx:
 }
 
 /// 복사본에서 누른 링크를 되살린 페이지에서 누를 수 없을 때:
-/// - 되살린 페이지에 그 링크가 없으면(처음 열 때만 그리는 링크) 동결 때 적은 `target=_blank rel=noreferrer`로 같은 링크를 만들어 누른다:
+/// - 되살린 페이지에 그 링크가 없으면(처음 열 때만 그리는 링크) 동결 때 적은 `target=_blank rel=noreferrer`로 같은 링크를 만들어 누른다
+///   (동결 때 같은 주소의 바닥글이 함께 있었어도 누른 자리로 그 링크를 가린다):
 ///   크롬이 그 링크를 눌렀을 때처럼 새 탭에서 Referer 없이 같은 사이트 요청으로 간다(Referer를 새로 보내지 않는다).
 /// - 원래 주소가 이제 204로 답해 되살리지 못하면 예전처럼 복사본에서 그 링크로 간다(눌림을 잃지 않는다).
 async fn copy_link_falls_back_when_the_live_link_or_page_is_missing(fx: &Arc<Fixtures>) -> Res {
@@ -7198,17 +7440,14 @@ async fn copy_link_falls_back_when_the_live_link_or_page_is_missing(fx: &Arc<Fix
             Ok::<String, String>(a)
         }
     };
-    // Same URL twice in the captured document: the footer must not inherit a click.
-    let ambiguous = copy_of("link-gone.html").await?;
-    let start = support::requests("ref-target").len();
-    send_link_press(&e, &ambiguous, "gone", 0, "left").await?;
-    ensure(wait_for(15_000, || async { e.is_orig(&ambiguous, "link-gone.html").await && e.eval(&ambiguous, "document.readyState").await == json!("complete") }).await,
-        "the ambiguous press did not wake the page")?;
-    // Only one link in the capture; the footer appears on the revived page.
-    let a = copy_of("link-gone.html?unique").await?;
-    ensure(!support::requests("ref-target").iter().skip(start).any(|r| r.query == "c=gone"), "an ambiguous press navigated")?;
-    let gone = press_link(&e, &a, "gone", 0, "left").await?;
+    // 동결 때 같은 주소의 링크가 둘(누른 링크와 바닥글)이어도 누른 자리가 누른 링크를 가린다: 바닥글의 속성을 물려받지 않는다
     let want: Arrival = ("-".into(), "same-origin".into(), "?1".into(), "-".into(), "new tab".into());
+    let twice = copy_of("link-gone.html").await?;
+    let gone = press_link(&e, &twice, "gone", 0, "left").await?;
+    ensure(gone == want, format!("a link captured next to a same-address footer: {gone:?}, want {want:?}; {}", trace_since(mark)))?;
+    // 동결 때는 하나뿐이고 바닥글은 되살린 페이지에만 있다
+    let a = copy_of("link-gone.html?unique").await?;
+    let gone = press_link(&e, &a, "gone", 0, "left").await?;
     ensure(gone == want, format!("a link missing on the live page: {gone:?}, want {want:?}; {}", trace_since(mark)))?;
     ensure(trace_since(mark).contains("pressed on the live page") && trace_since(mark).contains(": made"), format!("the link was not made on the live page: {}", trace_since(mark)))?;
     // 되살린 페이지에는 같은 주소의 바닥글 링크(같은 탭, rel 없음)가 있다: 그것을 누르지 않았다(위의 도착 모습: 새 탭, Referer 없음)
@@ -7235,6 +7474,48 @@ async fn image_copy(e: &Env, path: &str) -> Result<String, String> {
     Ok(a)
 }
 
+/// 이미지 복사본에서 낱말을 더블클릭하면 그 낱말을 고르기만 하고 되살리지 않는다(크롬도 고르기만 한다).
+async fn image_copy_double_click_on_a_word_selects_it(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |s| s.hybrid_copy = false).await;
+    let a = image_copy(&e, "copy-text.html").await?;
+    let w = e
+        .eval(&a, "(() => { const t = [...document.querySelectorAll('.t')].find((x) => x.textContent.includes('Hover')).firstChild, r = document.createRange(); r.setStart(t, 0); r.setEnd(t, 5); const b = r.getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()")
+        .await;
+    e.double_click(&a, w["x"].as_f64().unwrap_or(0.0), w["y"].as_f64().unwrap_or(0.0)).await;
+    sleep(1500).await;
+    let picked = e.eval(&a, "getSelection().toString()").await;
+    ensure(picked.as_str().is_some_and(|s| s.trim() == "Hover") && e.tab(&a).is_some_and(|t| t.frozen), format!("double-clicking a word on the image copy: selected {picked}, frozen {:?}", e.tab(&a).map(|t| t.frozen)))?;
+    Ok(format!("a double-clicked word stays selected ({picked}) on the image copy"))
+}
+
+/// 이미지 복사본의 글을 모두 골라 복사한 글은 크롬과 같은 줄바꿈이다(문단 사이 빈 줄, 목록 항목마다 줄, 표 칸 사이 탭).
+async fn image_copy_selected_text_keeps_line_breaks_and_tabs(fx: &Arc<Fixtures>) -> Res {
+    const ALL: &str = "(() => { const s = getSelection(); s.selectAllChildren(document.body); const t = s.toString(); s.removeAllRanges(); return t; })()";
+    let e = Env::new(fx, |s| s.hybrid_copy = false).await;
+    let live = e.open("copy-text.html").await;
+    ensure(wait_for(10_000, || async { e.eval(&live, "document.readyState").await == json!("complete") }).await, "the page did not load")?;
+    let want = e.eval(&live, ALL).await.as_str().unwrap_or("").trim().to_string();
+    let a = image_copy(&e, "copy-text.html").await?;
+    // 복사본에는 되살리기 표시 같은 글이 더 있다: 페이지의 글이 그대로 들어 있는지 본다
+    let got = e.eval(&a, ALL).await.as_str().unwrap_or("").to_string();
+    ensure(got.contains(&want), format!("the text selected on the image copy differs from chrome's:\n chrome: {want:?}\n copy:   {got:?}"))?;
+    Ok(format!("the image copy's selected text {got:?} holds chrome's {want:?}"))
+}
+
+/// 링크와 글에 단 `title`은 이미지 복사본에서도 같은 풍선 도움말이다.
+async fn image_copy_keeps_link_and_text_titles(fx: &Arc<Fixtures>) -> Res {
+    let e = Env::new(fx, |s| s.hybrid_copy = false).await;
+    let live = e.open("copy-text.html").await;
+    ensure(wait_for(10_000, || async { e.eval(&live, "document.readyState").await == json!("complete") }).await, "the page did not load")?;
+    let want = e.eval(&live, "[document.getElementById('ln').title, document.getElementById('tip').title]").await;
+    let a = image_copy(&e, "copy-text.html").await?;
+    let got = e
+        .eval(&a, "(() => { const l = [...document.querySelectorAll('a.l')].find((x) => x.href.endsWith('/blank.html')); const t = [...document.querySelectorAll('.t')].find((x) => x.textContent.includes('Hover')); return [l ? l.title : null, t ? t.title : null]; })()")
+        .await;
+    ensure(got == want, format!("titles on the image copy: {got} (chrome: {want})"))?;
+    Ok(format!("the image copy shows the titles {got} like chrome"))
+}
+
 /// 복사본의 링크를 되살린 페이지에서 가운데 단추로 누르는 것은 크롬의 가운데 단추 눌림과 같다: 페이지는 `auxclick`만 받고 `click`은 받지 않으며
 /// (페이지의 평범한 눌림 처리기가 돌지 않는다), 링크는 새 탭에서 같은 머리로 열린다. 페이지가 `auxclick`을 막으면 크롬처럼 열지 않는다.
 async fn copy_link_middle_click_matches_chrome(fx: &Arc<Fixtures>) -> Res {
@@ -7248,7 +7529,20 @@ async fn copy_link_middle_click_matches_chrome(fx: &Arc<Fixtures>) -> Res {
     let live = e.open("link-mid.html").await;
     e.ctl.activate(&live).await.map_err(err)?;
     sleep(300).await;
+    // 열린 새 탭이 뒤에 있는가(크롬의 가운데 단추 눌림은 뒤에 연다): 그 탭 문서의 `visibilityState`
+    let opened_hidden = |before: Vec<String>| {
+        let e = &e;
+        async move {
+            let Some((t, _)) = page_targets(e).await.into_iter().find(|(t, u)| !before.contains(t) && u.ends_with("ref-target?c=midopen")) else { return Value::Null };
+            let v = e.eval(&t, "document.visibilityState").await;
+            let _ = e.cdp.browser("Target.closeTarget", json!({ "targetId": t })).await;
+            v
+        }
+    };
+    let before: Vec<String> = page_targets(&e).await.into_iter().map(|(t, _)| t).collect();
     let live_open = press_link(&e, &live, "midopen", 0, "middle").await?;
+    let live_bg = opened_hidden(before).await;
+    ensure(live_bg == json!("hidden"), format!("chrome's own middle click did not open the tab in the background: {live_bg}"))?;
     let live_counts = counts(live.clone()).await;
     let n0 = support::requests("ref-target").len();
     send_link_press(&e, &live, "midblock", 0, "middle").await?;
@@ -7258,7 +7552,10 @@ async fn copy_link_middle_click_matches_chrome(fx: &Arc<Fixtures>) -> Res {
     ensure(live_counts == r#"{"click":0,"aux":1}"#, format!("chrome's own middle click is not what this test assumes: {live_counts}"))?;
     // 복사본에서
     let a = image_copy(&e, "link-mid.html?k=open").await?;
+    let before: Vec<String> = page_targets(&e).await.into_iter().map(|(t, _)| t).collect();
     let copy_open = press_link(&e, &a, "midopen", 0, "middle").await.map_err(|m| format!("on the copy: {m}"))?;
+    let copy_bg = opened_hidden(before).await;
+    ensure(copy_bg == live_bg, format!("the middle click from the copy opened the new tab {copy_bg} (chrome: {live_bg}); {}", trace_since(mark)))?;
     ensure(wait_for(5000, || async { e.is_orig(&a, "link-mid.html?k=open").await }).await, "the copy did not revive")?;
     let copy_counts = counts(a.clone()).await;
     // (Referer는 각자 제 페이지 주소다: 복사본 쪽 페이지는 질의가 다르다)
@@ -7280,7 +7577,7 @@ async fn copy_link_middle_click_matches_chrome(fx: &Arc<Fixtures>) -> Res {
     // 진짜 페이지는 두 번 눌렀다(열린 것, 막힌 것). 복사본은 막힌 것 한 번만
     ensure(live_counts_blocked == r#"{"click":0,"aux":2}"# && copy_counts_blocked == r#"{"click":0,"aux":1}"#, format!("blocked: live {live_counts_blocked}, copy {copy_counts_blocked}"))?;
     ensure(pressed().is_some_and(|l| l.ends_with(": live-prevented")), format!("the prevented auxclick was not noticed: {:?}", pressed()))?;
-    Ok(format!("open: {copy_open:?} with the page seeing {copy_counts} like chrome; blocked by the page: opened {copy_blocked} like chrome ({live_blocked})"))
+    Ok(format!("open: {copy_open:?} in a {copy_bg} tab with the page seeing {copy_counts} like chrome; blocked by the page: opened {copy_blocked} like chrome ({live_blocked})"))
 }
 
 /// Alt(Option)를 누른 채 복사본의 링크를 누르면(크롬은 내려받는다) 가로채지 않는다: 되살리지 않고 브라우저가 예전처럼 복사본에서 맡는다.
@@ -7523,6 +7820,46 @@ async fn copy_link_does_not_press_on_another_hash_route(fx: &Arc<Fixtures>) -> R
     let t = trace_since(mark);
     ensure(t.lines().any(|l| l.contains(&format!("link {b}: ")) && l.contains("pressed on the live page")), format!("not pressed on the same route: {t}"))?;
     Ok(format!("another hash route: {moved:?} (the old way); the same route: {stay:?} (pressed on the live page)"))
+}
+
+/// SPA 머리(App Store Connect)의 복사본에서 위 메뉴의 링크를 누르면, 되살린 페이지에 같은 주소의 링크가 접힌 모바일 메뉴(display:none)에 하나 더 있어도
+/// 보이는 그 링크를 한 번 눌러 페이지의 라우터가 화면을 바꾼다. 그려지지 않은 링크는 사용자가 누른 링크일 수 없다.
+async fn copy_link_presses_the_shown_link_when_a_hidden_menu_repeats_it(fx: &Arc<Fixtures>) -> Res {
+    let mark = std::fs::metadata(revive_trace()).map(|m| m.len() as usize).unwrap_or(0);
+    let e = Env::new(fx, |s| s.hybrid_copy = false).await;
+    let a = image_copy(&e, "spa-nav.html?k=n&v=app").await?;
+    send_link_press(&e, &a, "trends-n", 0, "left").await?;
+    let dest = e.orig("spa-nav.html?k=n&v=trends&c=trends-n");
+    let routed = wait_for(15_000, || async { e.url_of(&a).await == dest && e.eval(&a, "document.getElementById('view').textContent").await == json!("trends") }).await;
+    ensure(routed, format!("the click was lost: the tab is at {}; {}", e.url_of(&a).await, trace_since(mark)))?;
+    ensure(wait_for(5000, || async { uncovered(&e, &a).await }).await, format!("the cover never came down; {}", trace_since(mark)))?;
+    let t = trace_since(mark);
+    let pressed = t.lines().filter(|l| l.contains(&format!("link {a}: ")) && l.contains("pressed on the live page")).collect::<Vec<_>>();
+    ensure(pressed.len() == 1 && pressed[0].ends_with(": live"), format!("want one press of the page's own link: {pressed:?}"))?;
+    Ok(format!("the router showed the trends view after one press of the shown link: {}", pressed[0].rsplit(": ").next().unwrap_or("")))
+}
+
+/// App Store Connect의 머리(`amp-nav`)처럼 위 메뉴가 열린 그림자 루트 안 `<slot>`의 대체 내용이어도, 복사본에서 그 링크를 누르면 되살린 페이지에서
+/// 그 링크를 한 번 눌러 페이지의 라우터가 화면을 바꾼다. 이미지 복사본은 그림자 루트 안의 링크도 적어 그 앵커를 둔다. HTML 복사본의 메뉴 링크(role=menuitem:
+/// 스크립트가 맡은 링크로 적혀 만들어 누르지 않는다)는 되살린 페이지가 load 뒤 0.9초에야 머리를 그려도 그 링크가 나타나기를 기다려 누른다.
+/// 예전에는 load 뒤 0.6초(`LATE_RENDER`)에 아직 없는 링크를 누르려다 거절당해 말없이 되살리기만 하고 눌림을 잃었다.
+async fn copy_link_presses_a_late_link_inside_an_open_shadow_root(fx: &Arc<Fixtures>) -> Res {
+    let mark = std::fs::metadata(revive_trace()).map(|m| m.len() as usize).unwrap_or(0);
+    let mut rows = Vec::new();
+    for (html, k, query) in [(false, "i", ""), (true, "h", "&menu=1&late=900")] {
+        let e = Env::new(fx, |s| s.hybrid_copy = html).await;
+        let path = format!("shadow-nav.html?k={k}&v=app{query}");
+        let a = if html { html_copy_of(&e, &path).await?.0 } else { image_copy(&e, &path).await? };
+        send_link_press(&e, &a, &format!("trends-{k}"), 0, "left").await?;
+        let dest = e.orig(&format!("shadow-nav.html?k={k}&v=trends&c=trends-{k}"));
+        let routed = wait_for(15_000, || async { e.url_of(&a).await == dest && e.eval(&a, "document.getElementById('view').textContent").await == json!("trends") }).await;
+        ensure(routed, format!("html {html}: the click was lost: the tab is at {}; {}", e.url_of(&a).await, trace_since(mark)))?;
+        let t = trace_since(mark);
+        let pressed = t.lines().filter(|l| l.contains(&format!("link {a}: ")) && l.contains("pressed on the live page")).collect::<Vec<_>>();
+        ensure(pressed.len() == 1 && pressed[0].ends_with(": live"), format!("html {html}: want one press of the page's own link: {pressed:?}"))?;
+        rows.push(format!("{} copy: {}", if html { "html" } else { "image" }, pressed[0].rsplit_once(": a ").map_or("", |p| p.1)));
+    }
+    Ok(rows.join("; "))
 }
 
 /// 되살린 페이지에서 같은 주소의 링크를 고를 때 `target`이 정확히 같아야 그 링크다(빈 값과 `_self`는 같다): 동결 때 `target="win1"`이던 링크는
@@ -7824,12 +8161,17 @@ async fn main() {
         case!(html_copy_link_clicks_reach_the_site_like_the_live_page),
         case!(copy_link_falls_back_when_the_live_link_or_page_is_missing),
         case!(copy_link_middle_click_matches_chrome),
+        case!(image_copy_keeps_link_and_text_titles),
+        case!(image_copy_selected_text_keeps_line_breaks_and_tabs),
+        case!(image_copy_double_click_on_a_word_selects_it),
         case!(copy_link_alt_click_is_left_to_the_browser),
         case!(copy_link_follows_the_old_way_when_the_page_redirects),
         case!(copy_link_survives_a_link_that_flickers),
         case!(copy_link_queues_clicks_during_a_slow_revive),
         case!(copy_link_drops_same_tab_clicks_when_the_user_navigates),
         case!(copy_link_does_not_press_on_another_hash_route),
+        case!(copy_link_presses_the_shown_link_when_a_hidden_menu_repeats_it),
+        case!(copy_link_presses_a_late_link_inside_an_open_shadow_root),
         case!(copy_link_matches_the_link_target_exactly),
         case!(image_copy_cursor_and_hover_follow_the_live_page),
         case!(image_copy_find_matches_the_live_page),
@@ -7843,6 +8185,7 @@ async fn main() {
         case!(abort_when_activated),
         case!(abort_when_busy_after_start),
         case!(abort_when_leased_before_replace),
+        case!(a_target_blank_new_tab_has_its_hooks_before_its_first_script),
         case!(late_hook_popup_is_not_frozen),
         case!(late_hooks_do_not_block_forever),
         case!(late_documents_keep_user_text_the_hooks_never_saw),
@@ -7860,6 +8203,7 @@ async fn main() {
         case!(guards_controlled_inputs),
         case!(guards_untouched_fields),
         case!(site_prefilled_fields_do_not_block),
+        case!(a_revealed_prefilled_password_value_is_not_stored),
         case!(a_reply_filled_after_a_click_is_user_text),
         case!(autosave_editor_freezes_when_saved),
         case!(clearing_a_cell_in_an_autosave_editor_is_kept_until_committed),
@@ -7958,6 +8302,8 @@ async fn main() {
         case!(a_click_on_an_option_of_a_copy_listbox_picks_the_same_option),
         case!(a_click_on_a_copy_listbox_option_picks_nothing_after_the_options_moved),
         case!(a_copy_click_on_a_button_whose_name_and_state_changed_is_not_replayed),
+        case!(a_copy_click_on_one_of_many_numbered_buttons_is_not_replayed_when_its_number_changed),
+        case!(a_copy_click_on_a_button_with_a_year_in_its_name_is_replayed_when_only_its_count_changed),
         case!(a_click_on_the_label_of_an_html_copy_field_presses_the_field_once),
         case!(a_click_inside_a_copy_card_is_not_replayed_on_another_part_that_moved_to_the_point),
         case!(a_click_on_a_copy_file_input_opens_the_file_chooser_once),
@@ -7968,6 +8314,7 @@ async fn main() {
         case!(a_click_on_an_unrecorded_box_whose_place_changed_after_the_revive_presses_nothing),
         case!(the_html_copy_keep_button_stays_in_the_viewport_over_a_transformed_body),
         case!(edit_shortcuts_on_a_copy_revive_the_page),
+        case!(replayed_shortcut_keys_stop_when_a_key_moved_the_focus_into_a_field),
         case!(a_wheel_over_an_inner_pane_at_the_copy_end_scrolls_the_pane_after_the_revive),
         case!(a_wheel_over_a_sidebar_menu_on_the_image_copy_revives_and_scrolls_that_menu),
         case!(a_wheel_over_a_pane_whose_path_points_elsewhere_after_the_revive_moves_only_that_pane),
@@ -7994,8 +8341,12 @@ async fn main() {
         case!(revive_forwards_a_script_link_click),
         case!(revive_types_into_the_clicked_field),
         case!(revive_never_types_into_a_password_field),
+        case!(a_late_shadow_password_field_stays_a_password_after_its_reveal_button),
         case!(revive_keeps_input_made_under_the_cover),
         case!(revive_follows_a_plain_link_from_the_live_page),
+        case!(revive_follows_a_frame_link_after_a_banner_pushed_the_frame_down),
+        case!(revive_waits_for_a_local_link_that_is_still_settling),
+        case!(enter_on_a_wrapped_html_copy_link_follows_that_link_not_a_twin_in_its_gap),
         case!(revive_clicks_the_same_row_after_the_list_was_reordered),
         case!(revive_replays_a_delete_click_on_the_same_row_only),
         case!(revive_replays_a_click_whatever_its_label),

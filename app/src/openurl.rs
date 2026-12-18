@@ -261,7 +261,7 @@ enum Pick<'a> {
 /// 같은 창 안이나 주 창이 된 적이 없는 창끼리는 탭 사용 순서(`mru`, 맨 앞이 가장 최근)로 본다(`window_order::by_window`).
 /// 탭 사용 순서만으로 고르면 창 두 개가 모두 보일 때 다른 창을 써도 순서가 바뀌지 않아 늘 같은 창에 열렸다.
 /// 고를 수 있는 탭은 사용자 창에 든 사용자 탭이다:
-/// 시크릿·에이전트 탭, 창이 없는 탭, 작업공간 창·팝업 창과 아직 정해지지 않은 창의 탭, 새 탭을 못 만든 브라우저(`excluded`)와 같은 창의 탭은 아니다.
+/// 시크릿(`closed_to_links`)·에이전트 탭, 창이 없는 탭, 작업공간 창·팝업 창과 아직 정해지지 않은 창의 탭, 새 탭을 못 만든 브라우저(`excluded`)와 같은 창의 탭은 아니다.
 /// 화면에 있는 사용자 창을 먼저 보고, 그런 창이 없을 때만 최소화됐거나 화면에 없는 사용자 창(`WindowKind::Background`)을 같은 차례로 본다:
 /// 마지막으로 쓴 창을 최소화하고 다른 창을 보고 있으면 보고 있는 창에 연다.
 ///
@@ -339,9 +339,11 @@ fn window_kind(w: usize) -> WindowKind {
     if on_screen { WindowKind::User } else { WindowKind::Background }
 }
 
-/// 바깥 주소를 열려고 고른 창이 최소화돼 있으면 펼친다(UI 스레드). 화면에 있는 사용자 창이 없을 때만 그런 창을 고른다(`pick_front`).
+/// 바깥 주소를 열려고 고른 창을 앞으로 가져온다(UI 스레드): 최소화돼 있으면 펼치고(화면에 있는 사용자 창이 없을 때만 그런 창을 고른다, `pick_front`),
+/// 앱의 다른 창(시크릿 창, 팝업, 따로 뜬 개발자 도구 등)보다 앞에 올려 키 창으로 만든다. 크롬도 링크를 연 창을 앞에 보인다(`Navigate`의 `SHOW_WINDOW`).
+/// 올리지 않으면 링크가 맨 앞의 시크릿 창 뒤에 열려 사용자가 보지 못한다.
 #[cfg(target_os = "macos")]
-fn unminimize_window_of(browser: &Browser) {
+fn raise_window_of(browser: &Browser) {
     use objc2::msg_send;
     use objc2::runtime::{AnyObject, Bool};
     let w = crate::handler::window_of(browser);
@@ -355,11 +357,12 @@ fn unminimize_window_of(browser: &Browser) {
             tabripple_core::trace::log("open url: every user window is minimized; restoring the one used last");
             let _: () = msg_send![w, deminiaturize: std::ptr::null_mut::<AnyObject>()];
         }
+        let _: () = msg_send![w, makeKeyAndOrderFront: std::ptr::null_mut::<AnyObject>()];
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn unminimize_window_of(_: &Browser) {}
+fn raise_window_of(_: &Browser) {}
 
 /// 새 탭이 든 창을 보고 정한 것(`landing_in`).
 #[derive(Debug, PartialEq, Eq)]
@@ -447,6 +450,13 @@ pub fn ready() {
     }
 }
 
+/// 바깥 주소를 받지 않는 사적 탭인가: 컨트롤러가 사적으로 다루는 탭(`private`: 기본 프로필이 아닌 문맥이거나 아직 모른다) 가운데 시크릿 탭이다.
+/// 사용자의 다른 크롬 프로필(`other_profile`: 기본 프로필이 아닌 디스크 프로필)의 탭은 컨트롤러가 동결·세션 저장에서 빼려고 사적으로 다룰 뿐이다:
+/// 크롬은 다른 앱이 보낸 링크를 마지막으로 쓴 프로필의 창에 열므로 그 창도 받는다.
+fn closed_to_links(private: bool, other_profile: bool) -> bool {
+    private && !other_profile
+}
+
 /// 가장 앞의 일반 창에 있는 브라우저(탭)의 대상: 찾았다 / 일반 창이 없다 / 아직 알 수 없다(대상 id를 모르는 브라우저가 있다).
 enum Target {
     /// 찾은 브라우저와, 탭 사용 순서에서 그보다 앞서 있었지만 건너뛴 탭들의 이유.
@@ -467,7 +477,8 @@ fn frontmost_normal(browsers: &[Browser], excluded: &[i32]) -> Target {
     for b in browsers {
         match crate::footprint::target_of(b.identifier()) {
             Some(t) => {
-                let view = TabView { browser: b.identifier(), window: live_window(b), private: ctl.is_private_tab(&t), agent: crate::engine::is_agent_tab(&t) };
+                let private = closed_to_links(ctl.is_private_tab(&t), crate::profiles::profile_of_browser(b).is_some());
+                let view = TabView { browser: b.identifier(), window: live_window(b), private, agent: crate::engine::is_agent_tab(&t) };
                 tabs.insert(t, view);
             }
             None => unidentified = true,
@@ -574,8 +585,8 @@ fn pump() -> Option<i64> {
                 }
             }
             state().busy_since = None;
-            // 화면에 있는 사용자 창이 없어 최소화된 창을 골랐으면 펼친다
-            unminimize_window_of(&target);
+            // 고른 창을 앞으로 가져온다(최소화된 창을 골랐으면 펼친다)
+            raise_window_of(&target);
             let reuse = std::mem::take(&mut state().reuse_blank);
             if reuse && browsers.len() == 1 {
                 // 켜지는 중에 받은 첫 주소이고 열린 탭이 빈 탭 하나뿐이면(되살릴 세션이 없었다) 새 탭을 더하지 않고 그 탭에 불러온다
@@ -828,7 +839,10 @@ wrap_task! {
             let tries = if self.beside != 0 { 0 } else { self.tries };
             match browser_of_target(&self.target).and_then(|b| b.main_frame()) {
                 // `load_url`은 브라우저 프로세스가 이동한다(`load_request`는 새 탭의 렌더러가 바깥 주소를 시작해 잘못된 IPC가 된다: `handler.rs` 참고)
-                Some(frame) => frame.load_url(Some(&CefString::from(self.url.as_str()))),
+                Some(frame) => {
+                    frame.load_url(Some(&CefString::from(self.url.as_str())));
+                    forget_new_tab_page(&self.target);
+                }
                 None if tries < 20 => {
                     post_delayed_task(ThreadId::UI, Some(&mut LoadUrl::new(self.target.clone(), self.url.clone(), tries + 1, 0)), 100);
                 }
@@ -836,6 +850,16 @@ wrap_task! {
             }
         }
     }
+}
+
+/// 새 탭 명령으로 만든 탭(또는 켜질 때의 빈 시작 탭)에 주소를 불러왔다: 크롬은 다른 앱이 보낸 링크를 처음부터 그 주소의 탭으로 열어 뒤로 갈 곳이 없다.
+/// 주소가 들어서면 앞에 남은 새 탭 페이지 항목을 지운다(`Controller::forget_new_tab_page_history`).
+pub(crate) fn forget_new_tab_page(target: &str) {
+    let Some(controller) = crate::engine::controller().cloned() else { return };
+    let target = target.to_string();
+    crate::engine::spawn(async move {
+        controller.forget_new_tab_page_history(&target).await;
+    });
 }
 
 #[cfg(test)]
@@ -935,6 +959,9 @@ mod tests {
         let t = tabs(&[("ws-user", 1, WORKSPACE, false, false), ("private", 2, USER, true, false), ("agent", 3, USER, false, true), ("windowless", 4, 0, false, false), ("user", 5, USER, false, false)]);
         let mru = v(&["ws-user", "private", "agent", "windowless", "user"]);
         assert_eq!(pick_front(&mru, &[], &t, false, &[], kind), Pick::Found("user", vec!["agent workspace window", "incognito", "agent tab", "unknown window"]));
+        // 다른 크롬 프로필의 탭은 시크릿 탭이 아니다: 바깥 주소를 받는다
+        assert!(closed_to_links(true, false), "incognito");
+        assert!(!closed_to_links(true, true) && !closed_to_links(false, false), "another user profile, the default profile");
         let only_ineligible = tabs(&[("ws-user", 1, WORKSPACE, false, false), ("private", 2, USER, true, false)]);
         assert_eq!(pick_front(&v(&["ws-user", "private"]), &[], &only_ineligible, false, &[], kind), Pick::NoWindow);
     }
