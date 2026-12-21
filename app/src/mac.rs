@@ -38,7 +38,7 @@ fn menu_item_enabled(tag: isize) -> bool {
         return crate::reopen::enabled();
     }
     windows::can_run(tag)
-        || [menu::ARCHIVE_TAG, menu::DEVICES_TAG, menu::PREVIOUS_TAB_TAG, menu::SETTINGS_TAG, menu::WIPE_TAG, menu::DOCK_NEW_WINDOW_TAG, menu::DOCK_NEW_INCOGNITO_TAG].contains(&tag)
+        || [menu::ARCHIVE_TAG, menu::DEVICES_TAG, menu::PREVIOUS_TAB_TAG, menu::ABOUT_TAG, menu::SETTINGS_TAG, menu::WIPE_TAG, menu::DOCK_NEW_WINDOW_TAG, menu::DOCK_NEW_INCOGNITO_TAG].contains(&tag)
 }
 
 /// 종료 Apple 이벤트에 앞서 AppKit이 묻는 `applicationShouldTerminate:`의 답. 늘 "지금 끝내도 된다"이고, 실제 끝내기는 이어서 오는 `terminate:`가 한다.
@@ -115,6 +115,12 @@ define_class! {
         #[unsafe(method(toggleKeepSite:))]
         unsafe fn toggle_keep_site(&self, _sender: Option<&AnyObject>) {
             crate::keepmenu::toggle_from_menu(true);
+        }
+
+        /// 앱 메뉴의 "TabRipple Desktop 정보": 설정 화면의 보안 및 프라이버시 칸(버전)을 연다(`engine::open_about`).
+        #[unsafe(method(openAbout:))]
+        unsafe fn open_about(&self, _sender: Option<&AnyObject>) {
+            engine::open_about();
         }
 
         #[unsafe(method(openSettings:))]
@@ -586,7 +592,7 @@ mod tests {
         assert!(menu_item_enabled(34014));
         assert!(menu_item_enabled(menu::ARCHIVE_TAG));
         assert!(menu_item_enabled(menu::PREVIOUS_TAB_TAG));
-        assert!(menu_item_enabled(menu::SETTINGS_TAG) && menu_item_enabled(menu::WIPE_TAG));
+        assert!(menu_item_enabled(menu::SETTINGS_TAG) && menu_item_enabled(menu::WIPE_TAG) && menu_item_enabled(menu::ABOUT_TAG));
         assert!(!menu_item_enabled(0));
         // 닫은 탭 다시 열기는 열 것이 있을 때만 켜진다(컨트롤러가 없으면 없다)
         assert!(!menu_item_enabled(menu::REOPEN_TAG));

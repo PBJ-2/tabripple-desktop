@@ -312,7 +312,8 @@ impl Inner {
                     && st.frozen.contains_key(&id)
                     && !st.reviving.contains(&id)
             };
-            if due && me.app_active() && !me.is_busy(&id) {
+            // 이 탭을 링크로 보내는 중이면(복사본에서 누른 링크) 저절로 되살리지 않는다: 그 되살림이 링크 이동을 덮어쓴다
+            if due && me.app_active() && !me.is_busy(&id) && !me.link_nav_pending(&id) {
                 crate::trace::log(format!("dwell revive {id} after {ms} ms"));
                 let _ = me.user_revive(&id).await;
             }

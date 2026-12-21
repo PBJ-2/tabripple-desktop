@@ -593,6 +593,12 @@ pub fn open_settings() {
 
 /// 탭리플 데이터 지우기의 확인 창을 연다(메뉴 "탭리플 데이터 지우기…"): 크롬 설정 화면의 탭리플 칸을 새 탭으로 열고 확인 창을 띄운다.
 /// 메뉴만으로는 아무것도 지우지 않는다: 확인 창의 단추를 누르면 `Controller::wipe_all`을 부르고, 지운 개수를 그 칸에 보여 준다.
+/// 앱 메뉴의 "TabRipple Desktop 정보": 크롬 설정 화면의 탭리플 칸에서 "보안 및 프라이버시"(앱·엔진 버전, 세이프 브라우징 상태)를 연다.
+/// 크롬 명령(`IDC_ABOUT`)은 `chrome://help`를 여는데 CEF에는 그 화면이 없어 "사이트에 연결할 수 없음"(ERR_INVALID_URL)이 떴다.
+pub fn open_about() {
+    open_internal(tabripple_agent::chrome_settings::section_url(Some("security")));
+}
+
 pub fn open_wipe_confirm() {
     open_internal(tabripple_agent::chrome_settings::section_url(Some("wipe")));
 }

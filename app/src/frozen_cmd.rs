@@ -222,6 +222,11 @@ wrap_command_handler! {
             if crate::profiles::route_command(browser, command_id) {
                 return 1;
             }
+            // ⋮ 메뉴의 도움말 ▸ 정보(`IDC_ABOUT`): 크롬은 `chrome://help`를 여는데 CEF에는 그 화면이 없다(ERR_INVALID_URL). 메뉴 막대의 정보처럼 설정 화면의 버전 칸을 연다
+            if command_id == sys::IDC_ABOUT {
+                crate::engine::open_about();
+                return 1;
+            }
             // 닫은 탭 다시 열기: 앱을 다시 켠 직후에는 되살리지 않고 남겨 둔 지난 세션이 먼저다(`reopen.rs`)
             #[cfg(target_os = "macos")]
             if command_id == crate::reopen::COMMAND && crate::reopen::intercept() {

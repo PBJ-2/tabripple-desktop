@@ -238,6 +238,8 @@ pub(crate) struct State {
     /// 복사본(또는 그 위의 덮개)에서 누른 링크를 되살린 페이지에서 대신 누르는 탭 → 아직 누르지 않은 눌림들(누른 차례)과 그동안 그 탭의 이동(`copy_link`).
     /// 항목이 있는 동안 그 탭의 눌림을 하나씩 차례로 누르는 일이 돌고 있다. 탭이 닫히면 항목을 지워 그 일을 멈춘다.
     pub link_go: HashMap<String, crate::copy_link::Queue>,
+    /// 탭 → 우리가 이 탭을 링크 주소로 보낸 때(`copy_link::link_ours`). 줄이 비어 `link_go` 항목이 사라진 뒤에도 그 이동이 들어서기 전에는 저절로 되살리지 않게 한다.
+    pub link_sent: HashMap<String, std::time::Instant>,
     pub restoring: HashSet<String>,
     pub reviving: HashSet<String>,
     /// 되살리려고 기록 항목을 원래 주소로 바꾸는 중인 탭: 이 탭이 동결 화면을 떠나면 그 주소는 더 기록에 없으므로 복사본을 최근 복사본으로 남기지 않고 지운다.

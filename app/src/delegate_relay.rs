@@ -443,6 +443,7 @@ mod tests {
             "savePage:",
             "toggleKeepTab:",
             "toggleKeepSite:",
+            "openAbout:",
             "openSettings:",
             "openWipeConfirm:",
             "dockNewWindow:",

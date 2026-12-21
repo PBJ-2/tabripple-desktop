@@ -3,11 +3,11 @@
 </p>
 
 <p align="center">
-  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="../../releases/tag/v0.1.4-alpha">macOS 공증 .dmg 다운로드</a> · <a href="SECURITY.md">보안</a> · <a href="PRIVACY.md">프라이버시</a> · <a href="../../actions/workflows/ci.yml">CI</a>
+  <a href="README.md">English</a> · <strong>한국어</strong> · <a href="../../releases/tag/v0.1.5-alpha">macOS 공증 .dmg 다운로드</a> · <a href="SECURITY.md">보안</a> · <a href="PRIVACY.md">프라이버시</a> · <a href="../../actions/workflows/ci.yml">CI</a>
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/version-0.1.4--alpha-FF541C" alt="version" />
+  <img src="https://img.shields.io/badge/version-0.1.5--alpha-FF541C" alt="version" />
   <img src="https://img.shields.io/badge/Rust-엔진%20제외%20100%25%20Rust-DEA584?logo=rust&logoColor=white" alt="엔진 제외 100% Rust" />
   <img src="https://img.shields.io/badge/MCP%20%2B%20CLI-모든%20AI%20에이전트-16A34A" alt="MCP 및 CLI" />
   <img src="https://img.shields.io/badge/platform-macOS%2013%2B%20%C2%B7%20Apple%20Silicon-lightgrey" alt="platform" />
@@ -21,7 +21,7 @@
 2. **모든 AI 에이전트용 숨김 작업공간 (MCP + CLI)** — Claude Code, Codex, Cursor, Windsurf, Antigravity, Gemini CLI, OpenClaw, 쉘 스크립트 등 **MCP 또는 CLI를 지원하는 모든 에이전트**가 내 로그인 세션을 공유하면서 **화면에 창을 띄우거나 포커스를 빼앗지 않고** 백그라운드에서 작업합니다(로컬 Unix 소켓 `0600`, 포트 없음). 단순 웹 읽기는 탭을 열지 않고 **샌드박스 V8 경량 엔진(`web_read`)**으로 처리합니다.
 3. **CEF 엔진 제외 100% Rust 네이티브** — 탭 동결·SSIM 검증·되살림 덮개·macOS AppKit/CoreAnimation 호스트·숨김 창·MCP/CLI QuickJS 서버·경량 V8 브로커·암호화 보관함까지 전부 순수 Rust로 구현했습니다.
 
-> **실험판(`v0.1.4-alpha`) 안내:** 설치 전 아래 [알려진 한계](#알려진-한계)를 먼저 확인해 주세요. 자동 업데이트와 지속적인 유지보수는 보장하지 않습니다.
+> **실험판(`v0.1.5-alpha`) 안내:** 설치 전 아래 [알려진 한계](#알려진-한계)를 먼저 확인해 주세요. 자동 업데이트와 지속적인 유지보수는 보장하지 않습니다.
 
 ---
 
@@ -55,7 +55,7 @@
 ## 빠른 시작
 
 ### 1. 설치 (Developer ID 서명 · Apple 공증 완료)
-[Releases](../../releases)에서 `TabRipple-Desktop-0.1.4-alpha-arm64.dmg`를 내려받아 **TabRipple Desktop**을 `/Applications`로 옮긴 뒤 실행해 주세요. *(에이전트 연결을 위해 앱이 실행 중이어야 합니다.)*
+[Releases](../../releases)에서 `TabRipple-Desktop-0.1.5-alpha-arm64.dmg`를 내려받아 **TabRipple Desktop**을 `/Applications`로 옮긴 뒤 실행해 주세요. *(에이전트 연결을 위해 앱이 실행 중이어야 합니다.)*
 
 ### 2. 원하는 AI 에이전트 연결 (MCP · CLI)
 
@@ -147,7 +147,7 @@ tabripple run -e 'const p = open("https://example.com"); print(p.read().text.sli
 ```sh
 # 1. SHA-256 체크섬 (공식 GitHub Release 페이지에서 받은 두 파일을 같은 폴더에 두고 실행,
 #    Release 노트에 적힌 해시 값과도 비교)
-shasum -a 256 -c TabRipple-Desktop-0.1.4-alpha-arm64.dmg.sha256
+shasum -a 256 -c TabRipple-Desktop-0.1.5-alpha-arm64.dmg.sha256
 
 # 2a. 게시자와 hardened runtime (앱을 /Applications에 복사한 뒤): 정보를 출력만 합니다.
 #     "Authority=Developer ID Application"을 확인하고, "TeamIdentifier"를 Release 노트의 Team ID와 비교하고,

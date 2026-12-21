@@ -509,6 +509,16 @@ fn serve(mut s: TcpStream, dir: &Path, port: u16) {
     } else if path == "post-gone" && method != "POST" {
         // 양식 전송의 결과 주소를 GET으로 열면 오류 응답이다
         (500, "text/html; charset=utf-8", b"<!doctype html><meta charset=utf-8><title>gone</title><h1 id=m>server error</h1>".to_vec())
+    } else if path == "post-only" && method != "POST" {
+        // POST만 받는 결과 주소(Spring·Tomcat): GET이면 405와 오류 문서
+        extra = "Allow: POST\r\n".into();
+        (405, "text/html;charset=utf-8", b"<!doctype html><html lang=en><head><title>HTTP Status 405 \xe2\x80\x93 Method Not Allowed</title></head><body><h1>HTTP Status 405 \xe2\x80\x93 Method Not Allowed</h1><p><b>Message</b> Request method 'GET' not supported</p></body></html>".to_vec())
+    } else if path == "post-only" {
+        // 결과 화면의 옆 메뉴: 다른 화면으로 가는 평범한 링크들(같은 탭, 새 탭)
+        let html = "<!doctype html><meta charset=utf-8><title>post only</title><body style=\"margin:0\"><nav style=\"font-size:24px\">\
+<p><a href=\"/ref-target?c=pnav\">menu one</a></p><p><a href=\"/ref-target?c=pnav2\">menu two</a></p><p><a href=\"/ref-target?c=pnew\" target=_blank>menu new</a></p>\
+<p style=\"width:1px\"><a href=\"/ref-target?c=pwrap\" aria-selected=\"true\">menu wrapped</a></p></nav><h1 id=m>detail</h1>";
+        (200, "text/html; charset=utf-8", html.as_bytes().to_vec())
     } else if path == "post-result" || path == "post-gone" || path == "post-slow" {
         let sent = String::from_utf8_lossy(&body_in).into_owned();
         let html = format!(

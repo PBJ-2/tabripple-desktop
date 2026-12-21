@@ -801,6 +801,7 @@ impl Inner {
         st.reading_at.retain(|(t, _), _| t != id);
         st.cover.remove(id);
         st.link_go.remove(id);
+        st.link_sent.remove(id);
         st.nav_watch.remove(id);
         st.skip.remove(id);
         st.retry_after.remove(id);

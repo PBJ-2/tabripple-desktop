@@ -6,4 +6,6 @@
 <form method="post" action="/post-gone"><input type="hidden" name="q" value="gone-3"><button id="gone" type="submit" style="width:200px;height:40px">pay (result is POST only)</button></form>
 <!-- 결과 주소를 GET으로 열면 한참 뒤에 답하는 양식(되살리는 동안 사용자가 다른 곳으로 가는 경우) -->
 <form method="post" action="/post-slow"><input type="hidden" name="q" value="slow-5"><button id="slow" type="submit" style="width:200px;height:40px">pay (result is slow)</button></form>
+<!-- 결과 주소가 POST만 받는 양식(GET이면 405): 결과 화면에 다른 화면으로 가는 메뉴 링크가 있다 -->
+<form method="post" action="/post-only"><input type="hidden" name="q" value="only-9"><button id="only" type="submit" style="width:200px;height:40px">view detail</button></form>
 <form method="post" action="/prg"><input type="hidden" name="q" value="prg-7"><button id="prg" type="submit" style="width:200px;height:40px">pay and redirect</button></form>

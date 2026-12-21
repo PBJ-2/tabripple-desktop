@@ -7633,11 +7633,12 @@ async fn copy_link_survives_a_link_that_flickers(fx: &Arc<Fixtures>) -> Res {
     Ok(format!("3 presses each reached the site once in a new tab ({} live, {} made)", t.matches("after the commit: live").count(), t.matches("after the commit: made").count()))
 }
 
-/// 양식 전송 결과의 복사본에서 링크를 눌렀는데 그 주소를 GET으로 불러오니 오류 응답이다(복사본으로 돌아온다): 눌림을 잃지 않고 예전처럼 복사본에서 그 링크로 간다.
-async fn copy_link_on_a_form_result_whose_get_fails_follows_from_the_copy(fx: &Arc<Fixtures>) -> Res {
+/// 양식 전송 결과(그 주소를 GET으로 불러오면 오류 응답이다)의 복사본에서 링크를 누르면 결과 주소를 GET으로 불러 보지 않고 곧바로 그 링크로 간다:
+/// 눌림을 잃지 않고 양식도 다시 보내지 않는다. 한 줄 링크와 두 줄로 감긴 링크.
+async fn copy_link_on_a_form_result_follows_the_link_directly(fx: &Arc<Fixtures>) -> Res {
     follow_receipt_link(fx, false).await?;
     follow_receipt_link(fx, true).await?;
-    Ok("single-line and wrapped receipt links opened once without resubmitting the form".into())
+    Ok("single-line and wrapped receipt links opened once without loading the result by GET or resubmitting the form".into())
 }
 
 async fn follow_receipt_link(fx: &Arc<Fixtures>, wrapped: bool) -> Res {
@@ -7672,12 +7673,116 @@ async fn follow_receipt_link(fx: &Arc<Fixtures>, wrapped: bool) -> Res {
     e.click_at(&a, link).await;
     ensure(wait_for(15_000, || async { e.is_orig(&a, "plain.html?away").await }).await, format!("the link was lost: tab at {}; {}", e.url_of(&a).await, trace_since(mark)))?;
     ensure(arrivals() == before + 1, "the receipt link did not reach its destination exactly once")?;
-    ensure(support::hits("post-gone") - support::hits("POST post-gone") > gets, "the form result was not tried by GET first")?;
+    ensure(support::hits("post-gone") - support::hits("POST post-gone") == gets, "the form result was loaded by GET before following the link")?;
     ensure(support::hits("POST post-gone") == posts, "the form was sent again")?;
     let t = trace_since(mark);
-    let dispatch = if wrapped { "dispatched on the copy: made" } else { "dispatched on the copy: live" };
-    ensure(t.contains("GET of the form result failed") && t.lines().any(|line| line.ends_with(dispatch)), format!("not followed from the restored copy: {t}"))?;
-    Ok("the form result's GET failed and the copy came back; the link was then followed from the copy".into())
+    ensure(t.contains("following it directly") && t.contains("followed directly in this tab: sent"), format!("not followed directly: {t}"))?;
+    Ok("the link was followed directly from the form result's copy".into())
+}
+
+/// 양식 전송 결과의 주소가 POST만 받는다(GET이면 405 오류 문서: 공공 민원 사이트의 상세 화면). 그 복사본의 메뉴 링크는 크롬에서 진짜 페이지의 링크를 누른 것처럼
+/// 그 링크로 간다: 결과 주소를 GET으로 먼저 불러 보지 않고(오류 화면이 비치고 눌림을 잃었다) 양식도 다시 보내지 않는다.
+/// 이미지 복사본과 HTML 복사본, GET이 이미 실패해 눌러야만 여는 복사본, 새 탭으로 여는 눌림(Cmd)을 모두 본다.
+async fn post_only_copy_links_go_where_they_point(fx: &Arc<Fixtures>) -> Res {
+    let mut rows = Vec::new();
+    for html in [false, true] {
+        rows.push(post_only_copy_link(fx, html).await?);
+    }
+    Ok(rows.join("; "))
+}
+
+async fn post_only_copy_link(fx: &Arc<Fixtures>, html: bool) -> Res {
+    let mark = std::fs::metadata(revive_trace()).map(|m| m.len() as usize).unwrap_or(0);
+    let kind = if html { "html" } else { "image" };
+    let e = Env::new(fx, |s| {
+        s.restore_session = true;
+        s.hybrid_copy = html;
+    })
+    .await;
+    e.ctl.restore_session().await;
+    let gets = || support::hits("post-only") - support::hits("POST post-only");
+    // POST 결과를 얼려 복사본이 보이게 한다
+    let frozen = || {
+        let e = &e;
+        async move {
+            let a = e.open("post-form.html").await;
+            e.ctl.activate(&a).await.map_err(err)?;
+            sleep(300).await;
+            e.click_at(&a, &button_of("only")).await;
+            ensure(wait_for(8000, || async { e.is_orig(&a, "post-only").await && e.eval(&a, "document.readyState").await == json!("complete") }).await, "form did not post")?;
+            sleep(300).await;
+            frozen_info(&e.freeze_after_hiding(&a).await).map_err(|m| format!("{kind}: post result: {m}"))?;
+            e.ctl.activate(&a).await.map_err(err)?;
+            // HTML 복사본의 검증은 동결 뒤에 끝난다: HTML 복사본이 될 때까지 다시 연다
+            let want = if html { "!!document.querySelector('base[href]')" } else { "!!document.querySelector('a.l')" };
+            let shown = format!("document.readyState === 'complete' && {want} && [...document.querySelectorAll('a[href]')].some((a) => a.href.endsWith('c=pnav'))");
+            for _ in 0..10 {
+                if wait_for(2000, || async { e.eval(&a, &shown).await == json!(true) }).await {
+                    sleep(800).await;
+                    return Ok::<String, String>(a);
+                }
+                e.eval(&a, "location.reload()").await;
+            }
+            Err(format!("{kind}: the copy did not open: {}", e.url_of(&a).await))
+        }
+    };
+    let mut rows = Vec::new();
+    // 1. 복사본의 메뉴 링크(같은 탭): 평범한 링크, 두 줄로 감긴 메뉴 링크(메뉴 표지 `aria-selected`가 있다)
+    let posts = support::hits("POST post-only");
+    for c in ["pnav", "pwrap"] {
+        let a = frozen().await?;
+        let g0 = gets();
+        let t0 = trace_since(mark).len();
+        let got = press_link(&e, &a, c, 0, "left").await.map_err(|m| format!("{kind}: {m}; {}", trace_since(mark)))?;
+        ensure(got.4 == "same tab", format!("{kind}: {c} did not open in the tab: {got:?}; {}", trace_since(mark)))?;
+        // 크롬처럼 결과 문서를 Referer로 싣고, 다른 사이트에서 온 요청(복사본의 출처)이 아니다
+        ensure(got.0 == e.orig("post-only") && got.1 != "cross-site", format!("{kind}: {c} reached the site as {got:?} (chrome: Referer is the form result, same-origin)"))?;
+        // 평범한 링크는 결과 주소를 GET으로 불러 보지 않고 곧바로 간다. 스크립트가 맡은 링크(`aria-selected`)는 되살려 보고(GET이 405여서) 복사본에서 못 누르는 두 줄 링크도 버리지 않는다
+        if c == "pnav" {
+            ensure(gets() == g0, format!("{kind}: {c}: the form result was tried by GET before following the link; {}", trace_since(mark)))?;
+        } else {
+            let t = trace_since(mark);
+            ensure(gets() == g0 + 1 && !t[t0..].contains("following it directly") && !t[t0..].contains("dropped"), format!("{kind}: {c}: a scripted link must go the revive way and never be dropped (GETs {g0} -> {}); {}", gets(), &t[t0..]))?;
+        }
+        rows.push(format!("{c} {got:?}"));
+    }
+    // 2. 새 탭으로 여는 눌림(Cmd), `target=_blank` 링크: 이 탭은 복사본에 그대로
+    let b = frozen().await?;
+    let g0 = gets();
+    let blank = press_link(&e, &b, "pnew", 0, "left").await.map_err(|m| format!("{kind}: _blank: {m}; {}", trace_since(mark)))?;
+    ensure(blank.4 == "new tab", format!("{kind}: the _blank link did not open a new tab: {blank:?}"))?;
+    rows.push(format!("_blank {blank:?}"));
+    let got = press_link(&e, &b, "pnav2", 4, "left").await.map_err(|m| format!("{kind}: cmd: {m}; {}", trace_since(mark)))?;
+    ensure(got.4 == "new tab", format!("{kind}: cmd-click did not open a new tab: {got:?}"))?;
+    sleep(1000).await;
+    ensure(tabripple_core::frozen_url::is_frozen(FETCH_BASE, &e.url_of(&b).await) && (gets() == g0), format!("{kind}: the cmd-click moved the copy tab or tried the form result: {}", e.url_of(&b).await))?;
+    rows.push(format!("cmd {got:?}"));
+    // 3. 복사본을 보다가 결과 주소를 GET으로 불러 봤더니 405여서 복사본으로 돌아온 뒤(눌러야만 여는 복사본) 메뉴 링크를 누른다:
+    // 평범한 메뉴 링크, 두 줄로 감긴 메뉴 링크(메뉴 표지 `aria-selected`가 있다)
+    for c in ["pnav", "pwrap"] {
+        let mut s = e.ctl.settings();
+        s.dwell_revive_ms = 0;
+        e.ctl.set_settings(s);
+        let h = frozen().await?;
+        let g0 = gets();
+        let mut s = e.ctl.settings();
+        s.dwell_revive_ms = 150;
+        e.ctl.set_settings(s);
+        e.ctl.activate(&e.open("blank.html").await).await.map_err(err)?;
+        e.ctl.activate(&h).await.map_err(err)?;
+        ensure(wait_for(10_000, || async { gets() > g0 }).await, format!("{kind}: viewing the copy never tried the address"))?;
+        let back = wait_for(10_000, || async { let u = e.url_of(&h).await; tabripple_core::frozen_url::is_frozen(FETCH_BASE, &u) && u.contains("n=1") }).await;
+        ensure(back, format!("{kind}: did not return to the copy after the 405: {}", e.url_of(&h).await))?;
+        let shown = format!("document.readyState === 'complete' && [...document.querySelectorAll('a[href]')].some((a) => a.href.endsWith('c={c}'))");
+        ensure(wait_for(10_000, || async { e.eval(&h, &shown).await == json!(true) }).await, format!("{kind}: the returned copy has no {c} link"))?;
+        sleep(800).await;
+        let g1 = gets();
+        let got = press_link(&e, &h, c, 0, "left").await.map_err(|m| format!("{kind}: {c} after the 405: {m}; {}", trace_since(mark)))?;
+        ensure(got.4 == "same tab" && gets() == g1, format!("{kind}: {c} after the 405: {got:?}, GETs {g1} -> {}; {}", gets(), trace_since(mark)))?;
+        rows.push(format!("{c} after the 405 {got:?}"));
+    }
+    ensure(support::hits("POST post-only") == posts + 5, "the form was sent again")?;
+    Ok(format!("{kind}: {}", rows.join(", ")))
 }
 
 /// 되살리는 동안(되살린 페이지의 링크들이 2.5초 늦게 온다) 링크를 둘 Cmd로 누르면(복사본에서 하나, 덮개 위에서 하나) 둘 다 누른 차례대로 한 번씩
@@ -8175,7 +8280,8 @@ async fn main() {
         case!(copy_link_matches_the_link_target_exactly),
         case!(image_copy_cursor_and_hover_follow_the_live_page),
         case!(image_copy_find_matches_the_live_page),
-        case!(copy_link_on_a_form_result_whose_get_fails_follows_from_the_copy),
+        case!(copy_link_on_a_form_result_follows_the_link_directly),
+        case!(post_only_copy_links_go_where_they_point),
         case!(frozen_tab_mark_and_icon),
         case!(frozen_link_click),
         case!(guards_forms),

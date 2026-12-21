@@ -23,6 +23,10 @@
 //!   그래도 없으면 그 주소로 만들어 누른다. 같은 문서 안의 조각 주소와 iframe 안의 링크는 만들어 누르지 않는다(아무 일도 없거나 탭을 옮긴다).
 //!   그사이 사용자가 되살린 페이지를 직접 쓰면 그만둔다. 만든 링크는 문서에 붙이지 않는다: 페이지의 눌림 처리기는 거기에 없던 링크의 눌림을 보지 않는다.
 //!   `rel`·`referrerpolicy`를 모르면 `rel=noreferrer`로 만든다(크롬이 보내지 않았을 Referer는 보내지 않는다).
+//! - 양식 전송(POST) 결과의 복사본에서 다른 문서로 가는 평범한 http(s) 링크(속성을 다 적었고 스크립트·`download`·프레임·이름 붙은 `target`이 없다: `Press::direct_from_post_result`)는
+//!   되살리지 않고 곧바로 그 주소로 간다(`link_elsewhere`, 같은 탭이면 결과 주소를 Referer로). 그 밖의 링크는 되살려서 누르고, 복사본에서도 못 누르면(`Copied::Cannot`)
+//!   http(s) 링크는 버리지 않고 같은 길로 간다(`link_undeliverable`). 링크로 보낸 이동이 들어서기 전에는 오래 보기 되살림이 시작하지 않는다(`link_nav_pending`):
+//!   되살림은 결과 주소를 GET으로 불러 보는 것이라 POST만 받는 사이트에서는 오류 화면이 비치고, 잘 열려도 링크가 있던 그 문서가 아니다.
 //! - 되살리지 못했으면(눌러야만 여는 양식 전송 결과, 원래 주소가 204·다운로드로 답했다, 시간 안에 오지 않았다, 양식 결과의 GET이 오류여서 복사본으로
 //!   돌아왔다) 예전처럼 복사본에서 그 링크로 간다.
 //! - 되살리는 사이 탭이 다른 문서에 있으면(원래 주소가 로그인·정식 주소로 리다이렉트했다, 오류 화면, 다른 이동) 그 문서에서 누르지 않는다(그 문서의 Referer를
@@ -96,6 +100,25 @@ pub(crate) struct Pending {
     navs: u64,
     /// 덮개를 이미 붙든 채 넘어왔다(`copy_link_held`): 누를 때 다시 붙들지 않고, 마칠 때 놓는다.
     held: bool,
+}
+
+/// 복사본이 링크 눌림을 보낼 수 없는 까닭(`Press::copy_arg`).
+#[derive(Debug, PartialEq)]
+enum Refusal {
+    /// 눌렀던 복사본이 아니다(그 사이 다른 복사본으로 바뀌었다, 복사본이 아닌 주소): 낡은 눌림이라 다른 복사본에서 이어 가지 않고 버린다.
+    Stale,
+    /// 이 복사본이 보낼 수 없는 링크다(오류 안내 복사본에 감긴 스크립트 링크 …): 눌림은 버리지 않는다(`Copied::Cannot`).
+    Wrapped,
+}
+
+/// 복사본에서 링크를 누른 결과(`Inner::link_from_copy`).
+enum Copied {
+    /// 눌렀다(결과를 모르면 다시 누르지 않는다).
+    Done,
+    /// 누르기 전에 다른 문서로 바뀐 것이 분명하다: 다시 살핀다.
+    Moved,
+    /// 이 복사본에서는 누를 수 없다.
+    Cannot,
 }
 
 /// 한 탭에서 되살린 페이지에서 누르려고 줄 선 링크 눌림들과, 줄이 있는 동안 그 탭에서 일어난 이동(`State::link_go`). 맨 앞의 눌림은 누르는 중인 것이다.
@@ -196,17 +219,54 @@ impl Press {
         Press { tgk: false, tgx: false, known: false, doc: doc.into(), ..self.clone() }
     }
 
-    fn copy_arg(&self, base: &str, copy: Option<&str>, at: &str) -> Option<Value> {
-        let page = frozen_url::parse(base, at)?;
-        if Some(page.id.as_str()) != copy || !page.rest.is_empty() || page.lazy { return None; }
-        let mut arg = serde_json::to_value(self.on_copy(at)).ok()?;
+    fn copy_arg(&self, base: &str, copy: Option<&str>, at: &str) -> Result<Value, Refusal> {
+        let page = frozen_url::parse(base, at).ok_or(Refusal::Stale)?;
+        if Some(page.id.as_str()) != copy || !page.rest.is_empty() || page.lazy { return Err(Refusal::Stale); }
+        let mut arg = serde_json::to_value(self.on_copy(at)).map_err(|_| Refusal::Stale)?;
         // A failed GET always returns to the image renderer, never the site's HTML.
         if page.post && page.note && self.fragments > 1 {
-            if !self.known || !self.tgx || !self.plain { return None; }
+            if !self.known || !self.tgx || !self.plain { return Err(Refusal::Wrapped); }
             arg["wrapped"] = json!(self.fragments);
             if self.tg != "_blank" { arg["tg"] = json!(""); }
         }
-        Some(arg)
+        Ok(arg)
+    }
+
+    /// 양식 전송(POST) 결과의 복사본(원래 주소 `orig`)에서 되살리지 않고 곧바로 그 주소로 가도 되는 링크인가.
+    /// 눌러 이동만 하는 것이 확실한 링크만이다: 동결 때 속성을 다 적었고(`known`·`tgx`) 스크립트가 맡은 표지·`download`가 없고(`plain`),
+    /// 프레임 안의 링크가 아니고, `target`이 이 탭이나 새 탭이다(이름 붙은 프레임·창으로 가는 링크는 그 이름의 창을 되살린 페이지에서만 안다).
+    /// 그리고 다른 문서로 간다(조각만 다른 `#/b` 해시 길은 같은 문서라 GET으로 불러 봐야 결과 문서가 아니다). 그 밖의 링크는 예전 길(되살려서 누른다)로 간다.
+    /// 문서의 `<base target>`은 적어 두지 않아 모른다.
+    fn direct_from_post_result(&self, orig: &str) -> bool {
+        self.known && self.plain && self.leaves_for_address(orig)
+    }
+
+    /// 주소로 곧바로 가도 같은 곳에 닿는 링크인가(`direct_from_post_result`에서 `known`·`plain`을 뺀 나머지): http(s) 주소, 속성 기록(`tgx`),
+    /// 프레임 밖, 이 탭이나 새 탭으로 가는 `target`, `orig`와 다른 문서. 스크립트가 맡았어도 못 누르는 링크의 마지막 길(`link_undeliverable`)이 이것으로 거른다.
+    fn leaves_for_address(&self, orig: &str) -> bool {
+        crate::util::is_http(&self.href)
+            && self.tgx
+            && !self.frame
+            && matches!(self.tg.as_str(), "" | "_blank" | "_parent" | "_top")
+            && nav_key(&self.href) != nav_key(orig)
+    }
+
+    /// 그 링크를 눌렀을 때 크로미움이 Referer를 줄이는 정책(CDP `Page.ReferrerPolicy`): `rel=noreferrer`면 보내지 않고, 링크의 `referrerpolicy`, 없으면 기본값.
+    /// 문서의 정책(`<meta name=referrer>`·응답 머리)은 동결 때 적지 않아 기본값으로 본다.
+    fn referrer_policy(&self) -> &'static str {
+        if self.rel.split_ascii_whitespace().any(|t| t.eq_ignore_ascii_case("noreferrer")) {
+            return "noReferrer";
+        }
+        match self.rp.trim().to_ascii_lowercase().as_str() {
+            "no-referrer" => "noReferrer",
+            "no-referrer-when-downgrade" => "noReferrerWhenDowngrade",
+            "origin" => "origin",
+            "origin-when-cross-origin" => "originWhenCrossOrigin",
+            "same-origin" => "sameOrigin",
+            "strict-origin" => "strictOrigin",
+            "unsafe-url" => "unsafeUrl",
+            _ => "strictOriginWhenCrossOrigin",
+        }
     }
 
     /// 이 탭이 아닌 새 탭·새 창으로 여는 눌림인가(`open_how`): 사용자가 그 탭에서 스스로 이동한 뒤에도 사용자의 페이지를 바꾸지 않는다.
@@ -590,7 +650,9 @@ impl Inner {
 
     /// 우리가 곧 이 탭을 `href`로 보낸다(그 링크를 누른다, 예전 방식으로 간다): 그 이동은 사용자의 이동이 아니다.
     fn link_ours(&self, tab: &str, href: &str) {
-        if let Some(q) = self.st.lock().unwrap().link_go.get_mut(tab) {
+        let mut st = self.st.lock().unwrap();
+        st.link_sent.insert(tab.to_string(), Instant::now());
+        if let Some(q) = st.link_go.get_mut(tab) {
             let now = Instant::now();
             q.ours.retain(|(_, t)| now.duration_since(*t) < OURS_TTL);
             q.ours.push((nav_key(href), now));
@@ -735,17 +797,35 @@ impl Inner {
             }
             return None;
         }
+        // 양식 전송(POST) 결과의 복사본에 있는 다른 문서로 가는 평범한 링크: 그 주소를 GET으로 되살려 보지 않고 곧바로 링크 주소로 간다(`link_elsewhere`, Referer는 결과 주소).
+        // 결과 주소는 POST만 받는 곳이 많아(GET이면 405 …) 되살림은 오류 화면을 비추고, 잘 열려도 GET으로 받은 다른 문서다: 크롬은 진짜 결과 문서에서 링크를 따라간다.
+        // 되살림이 이미 가는 중이면(오래 봐서 시작했다) 곧바로 가지 않는다: 그 되살림의 `location.replace`가 이 이동을 덮을 수 있어 예전 길이 그 결과를 지켜본다.
+        let post_copy = on_copy && copy.as_ref().and_then(|c| self.store.meta(c)).is_some_and(|m| m.post);
+        let from_post = post_copy.then_some(orig.as_str());
+        let direct = post_copy && press.direct_from_post_result(&orig);
+        let under_way = direct && self.revive_under_way(tab);
+        if direct && !under_way {
+            crate::trace::log(format!("link {tab}: {what} on a form result's copy: following it directly without loading the form result by GET"));
+            return self.link_elsewhere(tab, &session, &press, from_post).await;
+        }
         if on_copy {
             // 눌러야만 여는 양식 전송 결과(GET으로 불러 봤더니 오류였다): 링크 하나를 누르려고 다시 불러오지 않는다
             if self.post_held(tab) {
                 let at = page::metrics(&self.cdp, &session, tab).await.ok()?.href;
-                self.link_from_copy(tab, &session, &press, copy.as_deref(), &at).await;
-                return None;
+                return match self.link_from_copy(tab, &session, &press, copy.as_deref(), &at).await {
+                    Copied::Cannot => self.link_undeliverable(tab, &session, &press, from_post).await,
+                    Copied::Done | Copied::Moved => None,
+                };
             }
-            crate::trace::log(format!("link {tab}: {what} on the copy: reviving to press it on the live page"));
-            if let Err(e) = self.user_revive(tab).await {
-                crate::trace::log(format!("link {tab}: the revive failed ({e}): trying fallback"));
-                return self.link_fallback(tab, &session, &press, copy.as_deref()).await;
+            if under_way {
+                // 이미 가는 되살림(결과 주소의 GET)을 다시 보내지 않는다: 아래 반복이 그 결과를 지켜본다
+                crate::trace::log(format!("link {tab}: {what} on a form result's copy: a revive is already under way: waiting for it"));
+            } else {
+                crate::trace::log(format!("link {tab}: {what} on the copy: reviving to press it on the live page"));
+                if let Err(e) = self.user_revive(tab).await {
+                    crate::trace::log(format!("link {tab}: the revive failed ({e}): trying fallback"));
+                    return self.link_fallback(tab, &session, &press, copy.as_deref(), from_post).await;
+                }
             }
         }
         let t0 = Instant::now();
@@ -770,7 +850,7 @@ impl Inner {
                     return None;
                 }
                 crate::trace::log(format!("link {tab}: {what}: the live page could not be used in time: trying fallback"));
-                return self.link_fallback(tab, &session, &press, copy.as_deref()).await;
+                return self.link_fallback(tab, &session, &press, copy.as_deref(), from_post).await;
             }
             let (at, acted) = match page::metrics(&self.cdp, &session, tab).await {
                 Ok(m) => (m.href, m.user_acted),
@@ -804,8 +884,10 @@ impl Inner {
                 };
                 crate::trace::log(format!("link {tab}: the live page did not come ({why}): following from the copy"));
                 // (복사본에서 가는 이동은 되살릴 문서가 아니라 덮개가 서지 않는다)
-                if self.link_from_copy(tab, &session, &press, copy.as_deref(), &at).await {
-                    return None;
+                match self.link_from_copy(tab, &session, &press, copy.as_deref(), &at).await {
+                    Copied::Done => return None,
+                    Copied::Cannot => return self.link_undeliverable(tab, &session, &press, from_post).await,
+                    Copied::Moved => {}
                 }
                 tokio::time::sleep(POLL).await;
                 continue;
@@ -827,7 +909,7 @@ impl Inner {
                 crate::trace::log(format!(
                     "link {tab}: {what}: the tab is at another document instead of the page the link was on (a redirect, an error page or another navigation): trying fallback"
                 ));
-                return self.link_elsewhere(tab, &session, &press).await;
+                return self.link_elsewhere(tab, &session, &press, None).await;
             }
             // 양식 결과의 GET이 잘 열렸는지 아직 모른다(오류 응답이면 복사본으로 돌아간다): 그 문서에서 누르지 않는다
             if post_pending {
@@ -963,39 +1045,78 @@ impl Inner {
     }
 
     /// 예전처럼 복사본 `at`에서 그 링크로 간다: 복사본의 그 앵커(없으면 Referer를 보내지 않는 같은 링크)를 사용자 활성화와 함께 누른다.
-    /// False only for an explicit pre-dispatch document change. An unknown result is terminal.
-    async fn link_from_copy(&self, tab: &str, session: &str, press: &Press, copy: Option<&str>, at: &str) -> bool {
-        let Some(p) = press.copy_arg(self.base(), copy, at) else { return true };
+    /// `Moved`는 누르기 전에 다른 문서로 바뀐 것이 분명할 때만이다. 결과를 모르면 끝난 것이다(다시 누르지 않는다).
+    /// `Cannot`: 이 복사본에서는 누를 수 없다(`copy_arg`): 눌림을 버리지 말고 부르는 쪽이 `link_undeliverable`로 간다.
+    async fn link_from_copy(&self, tab: &str, session: &str, press: &Press, copy: Option<&str>, at: &str) -> Copied {
+        let p = match press.copy_arg(self.base(), copy, at) {
+            Ok(p) => p,
+            Err(Refusal::Wrapped) => return Copied::Cannot,
+            Err(Refusal::Stale) => {
+                crate::trace::log(format!("link {tab}: the click is from a copy that is no longer shown: dropped"));
+                return Copied::Done;
+            }
+        };
         self.link_ours(tab, &press.href);
         let reply = page::call_top_as_user(&self.cdp, session, tab, LINK_CLICK, &[p]).await;
         match reply.as_ref().ok().and_then(Value::as_str) {
-            Some("moved") => false,
+            Some("moved") => Copied::Moved,
             Some(v @ ("live" | "made" | "live-prevented")) => {
                 crate::trace::log(format!("link {tab}: dispatched on the copy: {v}"));
-                true
+                Copied::Done
             }
             _ => {
                 crate::trace::log(format!("link {tab}: copy click unconfirmed; not retrying"));
-                true
+                Copied::Done
             }
         }
     }
 
-    /// 되살린 페이지에서 누를 수 없다: 탭이 복사본이면 예전처럼 복사본에서, 아니면(또는 그것도 안 되면) `link_elsewhere`로 간다.
-    /// 이 탭을 옮기는 이동을 보냈으면 보내기 전부터 받은 이벤트(`link_elsewhere`).
-    async fn link_fallback(&self, tab: &str, session: &str, press: &Press, copy: Option<&str>) -> Option<Receiver<Event>> {
-        let at = page::metrics(&self.cdp, session, tab).await.map(|m| m.href).unwrap_or_default();
-        if frozen_url::is_frozen(self.base(), &at) && self.link_from_copy(tab, session, press, copy, &at).await {
+    /// 복사본에서 누를 수 없는 링크(`Copied::Cannot`: 이미지 복사본에 감긴 스크립트 링크 …): 다른 문서로 가는 http(s) 링크(`leaves_for_address`)는 버리지 않고
+    /// `link_elsewhere`로 간다(`from`: 그 링크가 있던 양식 전송 결과의 주소). 그 밖의 링크(`javascript:` · iframe · 이름 붙은 target · 같은 문서의 해시 길)는 누를 수 없어 버린다.
+    async fn link_undeliverable(&self, tab: &str, session: &str, press: &Press, from: Option<&str>) -> Option<Receiver<Event>> {
+        if !from.is_some_and(|orig| press.leaves_for_address(orig)) {
+            crate::trace::log(format!("link {tab}: the click cannot be dispatched on this copy and does not simply leave for its address: dropped"));
             return None;
         }
-        self.link_elsewhere(tab, session, press).await
+        crate::trace::log(format!("link {tab}: the click cannot be dispatched on this copy: following its address instead"));
+        self.link_elsewhere(tab, session, press, from).await
+    }
+
+    /// 이 탭을 되살리는 일이 이미 가는 중인가(되살림을 보냈다, 결과 주소의 GET을 지켜보는 중이다).
+    fn revive_under_way(&self, tab: &str) -> bool {
+        let st = self.st.lock().unwrap();
+        st.reviving.contains(tab) || st.reviving_to.contains(tab) || st.nav_watch.contains_key(tab)
+    }
+
+    /// 우리가 보낸 링크 이동이 아직 이 탭에 들어서지 않았을 수 있는가(눌림이 줄에 있거나 이동을 보낸 지 얼마 되지 않았다):
+    /// 이때 저절로(사용자의 눌림이 아니라) 되살리면 그 되살림이 링크 이동을 덮어쓴다(`focus::schedule_dwell`).
+    pub(crate) fn link_nav_pending(&self, tab: &str) -> bool {
+        let st = self.st.lock().unwrap();
+        st.link_go.contains_key(tab) || st.link_sent.get(tab).is_some_and(|t| t.elapsed() < OURS_TTL)
+    }
+
+    /// 되살린 페이지에서 누를 수 없다: 탭이 복사본이면 예전처럼 복사본에서, 아니면(또는 그것도 안 되면) `link_elsewhere`로 간다.
+    /// 이 탭을 옮기는 이동을 보냈으면 보내기 전부터 받은 이벤트(`link_elsewhere`).
+    async fn link_fallback(&self, tab: &str, session: &str, press: &Press, copy: Option<&str>, from: Option<&str>) -> Option<Receiver<Event>> {
+        let at = page::metrics(&self.cdp, session, tab).await.map(|m| m.href).unwrap_or_default();
+        if frozen_url::is_frozen(self.base(), &at) {
+            match self.link_from_copy(tab, session, press, copy, &at).await {
+                Copied::Done => return None,
+                Copied::Cannot => return self.link_undeliverable(tab, session, press, from).await,
+                Copied::Moved => {}
+            }
+        }
+        self.link_elsewhere(tab, session, press, None).await
     }
 
     /// 탭에 복사본도 그 링크가 있던 문서도 없다(원래 주소가 다른 곳으로 리다이렉트했다, 오류 화면 …): 예전에 복사본에서 가던 것처럼 Referer와 연 쪽 없이
     /// 그 주소로 간다. 새 탭으로 여는 눌림은 새 탭(Shift만이면 새 창)으로, 그 밖에는 이 탭에서(`open_how`).
     /// 지금 문서에서 링크를 만들어 누르지 않는다: 링크가 없던 문서의 출처·Referer로 가게 된다.
+    /// `from`(그 링크가 있던 문서, 양식 전송 결과)이 있으면 이 탭에서 가는 이동에 그 문서를 Referer로 싣고 링크의 `rel`·`referrerpolicy`대로 크로미움이 줄이게 한다
+    /// (크롬이 그 문서에서 링크를 눌렀을 때의 Referer다. 브라우저가 시작한 이동이라 `Sec-Fetch-Site`는 `none`이고 SameSite 쿠키는 같은 사이트처럼 실린다).
+    /// `Target.createTarget`은 Referer를 실을 수 없어 새 탭은 Referer 없이 연다.
     /// 이 탭에서 이동을 보냈으면 보내기 전부터 받은 이벤트(그 이동이 들어서는지 본다: `go_link`).
-    async fn link_elsewhere(&self, tab: &str, session: &str, press: &Press) -> Option<Receiver<Event>> {
+    async fn link_elsewhere(&self, tab: &str, session: &str, press: &Press, from: Option<&str>) -> Option<Receiver<Event>> {
         let (new_tab, background, new_window) = open_how(press.m, press.b, &press.tg);
         let mut rx = None;
         let r = if new_tab {
@@ -1003,11 +1124,17 @@ impl Inner {
         } else {
             self.link_ours(tab, &press.href);
             rx = Some(self.cdp.subscribe());
-            self.cdp.page(session, "Page.navigate", json!({ "url": press.href, "transitionType": "link" })).await.map(|_| ())
+            let mut p = json!({ "url": press.href, "transitionType": "link" });
+            if let Some(from) = from {
+                p["referrer"] = json!(from);
+                p["referrerPolicy"] = json!(press.referrer_policy());
+            }
+            self.cdp.page(session, "Page.navigate", p).await.map(|_| ())
         };
         let place = if new_window { "a new window" } else if new_tab { if background { "a background tab" } else { "a new tab" } } else { "this tab" };
         crate::trace::log(format!(
-            "link {tab}: followed the old way in {place}: {}",
+            "link {tab}: followed {} in {place}: {}",
+            if from.is_some() { "directly" } else { "the old way" },
             match &r {
                 Ok(()) => "sent".to_string(),
                 Err(e) => format!("failed ({e})"),
@@ -1036,6 +1163,28 @@ mod tests {
         let click = LinkClick { href: "https://a.com/list#".into(), x: 10.0, y: 20.0, m: 0, b: 0 };
         assert_eq!(json!(Press::new(&click, None, doc))["near"], true);
         assert_eq!(json!(Press::new(&LinkClick { href: "https://a.com/x".into(), ..click }, None, doc))["near"], false);
+    }
+
+    #[test]
+    fn only_plain_links_to_another_document_skip_the_revive_on_a_form_result() {
+        let orig = "https://a.com/receipt";
+        let rec = Recorded { tg: String::new(), tgx: true, rel: Some(String::new()), rp: String::new(), plain: true, fragments: 1, frame: false, fu: String::new() };
+        let ok = |href: &str, r: Option<Recorded>| Press::new(&LinkClick { href: href.into(), x: 1.0, y: 1.0, m: 0, b: 0 }, r, orig).direct_from_post_result(orig);
+        assert!(ok("https://a.com/menu", Some(rec.clone())));
+        assert!(ok("https://a.com/menu", Some(Recorded { tg: "_blank".into(), ..rec.clone() })));
+        // 속성을 다 적지 않은 옛 복사본, 스크립트가 맡은 링크(`onclick`·`download` …), 프레임 안의 링크
+        assert!(!ok("https://a.com/menu", None));
+        assert!(!ok("https://a.com/menu", Some(Recorded { rel: None, ..rec.clone() })));
+        assert!(!ok("https://a.com/menu", Some(Recorded { tgx: false, ..rec.clone() })));
+        assert!(!ok("https://a.com/menu", Some(Recorded { plain: false, ..rec.clone() })));
+        assert!(!ok("https://a.com/menu", Some(Recorded { frame: true, ..rec.clone() })));
+        // 이름 붙은 프레임·창으로 가는 링크
+        assert!(!ok("https://a.com/menu", Some(Recorded { tg: "main".into(), ..rec.clone() })));
+        // 같은 문서의 다른 해시 길이나 조각, 웹 주소가 아닌 것
+        assert!(!ok("https://a.com/receipt#/b", Some(rec.clone())));
+        assert!(!ok("https://a.com/receipt#top", Some(rec.clone())));
+        assert!(!ok("javascript:void(0)", Some(rec.clone())));
+        assert!(!ok("mailto:a@b.c", Some(rec)));
     }
 
     #[test]
@@ -1089,10 +1238,15 @@ mod tests {
         assert_eq!(arg["known"], false, "copy navigation must not reuse the site's referrer policy");
         assert!(json!(press).get("wrapped").is_none());
         assert!(press.copy_arg(base, Some("c1"), &frozen_url::build(base, "c1", orig)).unwrap().get("wrapped").is_none());
-        assert!(press.copy_arg(base, Some("c2"), &held).is_none());
+        // 다른 복사본이 된 뒤의 낡은 눌림은 `Stale`(버린다), 이 복사본이 못 보내는 링크만 `Wrapped`(링크 주소로 간다)
+        assert_eq!(press.copy_arg(base, Some("c2"), &held), Err(Refusal::Stale));
+        assert_eq!(press.copy_arg(base, None, &held), Err(Refusal::Stale));
+        assert_eq!(press.copy_arg(base, Some("c1"), "https://a.com/"), Err(Refusal::Stale));
         let mut scripted = wrapped.clone();
         scripted[1].plain = false;
-        assert!(Press::new(&click, recorded_attrs(&scripted, href, click.x, click.y), orig).copy_arg(base, Some("c1"), &held).is_none());
+        let scripted = Press::new(&click, recorded_attrs(&scripted, href, click.x, click.y), orig);
+        assert_eq!(scripted.copy_arg(base, Some("c1"), &held), Err(Refusal::Wrapped));
+        assert_eq!(scripted.copy_arg(base, Some("c2"), &held), Err(Refusal::Stale), "a stale click stays stale even for a link this copy cannot press");
         // 첫 사각형이 없는 이어진 사각형은 `rel`·`referrerpolicy`를 모른다. 같은 자리의 두 앵커는 각자의 기록이다
         assert_eq!(recorded_attrs(&wrapped[1..], href, 10.0, 25.0).map(|r| (r.rel, r.fragments)), Some((None, 1)));
         assert_eq!(recorded_attrs(&rows(true), href, 10.0, 25.0).map(|r| r.fragments), Some(2));
@@ -1158,6 +1312,25 @@ mod tests {
         assert!(!opens_elsewhere(&links, &y));
         assert!(opens_elsewhere(&links, &LinkClick { m: 8, ..y.clone() }));
         assert!(!opens_elsewhere(&[], &c(0, 0)), "an unrecorded plain click opens in this tab");
+    }
+
+    #[test]
+    fn the_last_resort_follows_only_links_that_simply_leave_for_their_address() {
+        let orig = "https://a.com/receipt";
+        let rec = |tg: &str, plain: bool, frame: bool| Some(Recorded { tg: tg.into(), tgx: true, rel: Some(String::new()), rp: String::new(), plain, fragments: 2, frame, fu: String::new() });
+        let press = |href: &str, r: Option<Recorded>| Press::new(&LinkClick { href: href.into(), x: 0.0, y: 0.0, m: 0, b: 0 }, r, orig);
+        let go = "https://a.com/menu";
+        for tg in ["", "_blank", "_parent", "_top"] {
+            assert!(press(go, rec(tg, false, false)).leaves_for_address(orig), "{tg}");
+        }
+        assert!(!press(go, rec("", false, false)).direct_from_post_result(orig), "a scripted link is only the last resort");
+        assert!(press(go, rec("", true, false)).direct_from_post_result(orig));
+        // iframe 안, 이름 붙은 target, 같은 문서(조각만 다른 해시 길), http(s)가 아닌 주소, 속성을 모르는 옛 복사본은 곧바로 가지 않는다
+        assert!(!press(go, rec("", false, true)).leaves_for_address(orig));
+        assert!(!press(go, rec("win1", false, false)).leaves_for_address(orig));
+        assert!(!press("https://a.com/receipt#/b", rec("", false, false)).leaves_for_address(orig));
+        assert!(!press("javascript:void(0)", rec("", false, false)).leaves_for_address(orig));
+        assert!(!press(go, None).leaves_for_address(orig));
     }
 
     #[test]

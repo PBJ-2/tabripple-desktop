@@ -44,7 +44,7 @@ unset MACOSX_DEPLOYMENT_TARGET
 export CMAKE_OSX_DEPLOYMENT_TARGET="$MIN_MACOS"
 unset TR_DISTRIBUTION
 unset TR_PUBLIC_ALPHA
-BUILD_NUMBER=0.1.4
+BUILD_NUMBER=0.1.5
 DIST_PLIST=""
 if [ "$DISTRIBUTION" = 1 ]; then
   if [ "$#" != 1 ] || [ "${TABRIPPLE_SIGN_IDENTITY:-}" = - ]; then
@@ -253,7 +253,7 @@ write_plist() { # $1=경로 $2=실행파일명 $3=번들ID $4=헬퍼 여부
 <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
-<key>CFBundleShortVersionString</key><string>0.1.4</string>
+<key>CFBundleShortVersionString</key><string>0.1.5</string>
 <key>CFBundleDevelopmentRegion</key><string>English</string>
 <key>LSMinimumSystemVersion</key><string>$MIN_MACOS</string>
 $DIST_PLIST

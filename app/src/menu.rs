@@ -43,6 +43,8 @@ pub const DEVICES_TAG: isize = 90_012;
 /// File 메뉴의 "페이지를 다른 이름으로 저장…"(⌘S): 크롬 명령(`IDC_SAVE_PAGE`)이지만 앱 델리게이트가 받는다(`frozen_cmd::save_page_from_menu`).
 /// 크롬은 저장할 수 있는 스킴(http·https·file …)의 페이지에서만 이 명령을 켜 두어 `tabripple://` 사본을 보이는 동결 탭에서는 꺼 두기 때문이다.
 pub const SAVE_PAGE_TAG: isize = 90_013;
+/// 앱 메뉴의 "TabRipple Desktop 정보": 크롬 명령(`IDC_ABOUT` → `chrome://help`, CEF에는 없는 화면)이 아니라 앱 델리게이트가 받아 설정 화면의 버전 칸을 연다(`engine::open_about`).
+pub const ABOUT_TAG: isize = 90_014;
 
 /// 제품 이름: `$1` 자리(크롬은 "Google Chrome")에 들어간다.
 pub const PRODUCT: &str = "TabRipple Desktop";
@@ -103,7 +105,6 @@ pub mod idc {
     pub const CLEAR_BROWSING_DATA: isize = 40013;
     pub const IMPORT_SETTINGS: isize = 40014;
     pub const OPTIONS: isize = 40015;
-    pub const ABOUT: isize = 40018;
     pub const HELP_PAGE_VIA_MENU: isize = 40020;
     pub const MANAGE_EXTENSIONS: isize = 40022;
     pub const DEV_TOOLS_INSPECT: isize = 40023;
@@ -112,14 +113,13 @@ pub mod idc {
 }
 
 /// 창이 하나도 없을 때도 앱 델리게이트가 받아 처리하는 크롬 명령(`windows::dispatch`). 크롬 앱 컨트롤러가 하는 것처럼 새 창을 먼저 연 뒤 실행한다.
-pub const WORKS_WITHOUT_WINDOW: [isize; 15] = [
+pub const WORKS_WITHOUT_WINDOW: [isize; 14] = [
     idc::NEW_WINDOW,
     idc::NEW_INCOGNITO_WINDOW,
     idc::NEW_TAB,
     // 위치 열기(⌘L): 크롬처럼 새 창을 열고 주소창에 초점을 둔다
     idc::FOCUS_LOCATION,
     idc::OPTIONS,
-    idc::ABOUT,
     idc::CLEAR_BROWSING_DATA,
     idc::IMPORT_SETTINGS,
     idc::SHOW_HISTORY,
@@ -413,7 +413,7 @@ fn app_menu(b: &Builder, app: &NSApplication) -> Retained<NSMenuItem> {
     services_item.setTitle(&NSString::from_str(&label(s::SERVICES)));
     services_item.setSubmenu(Some(&services));
     let items = vec![
-        b.chrome(s::ABOUT, "", "", idc::ABOUT),
+        b.raw(&label(s::ABOUT), Some(sel!(openAbout:)), "", "", ABOUT_TAG, Some(b.delegate)),
         b.sep(),
         b.chrome(s::SETTINGS, ",", "c", idc::OPTIONS),
         b.chrome(s::CLEAR_DATA, BACKSPACE, "cs", idc::CLEAR_BROWSING_DATA),
@@ -940,6 +940,7 @@ mod tests {
             DYNAMIC_TAG,
             DEVICES_TAG,
             SAVE_PAGE_TAG,
+            ABOUT_TAG,
         ];
         for own in tags {
             assert!(own > 60_000, "{own}");
