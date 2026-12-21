@@ -99,6 +99,12 @@ define_class! {
             crate::reopen::run();
         }
 
+        /// File 메뉴의 "페이지를 다른 이름으로 저장…"(⌘S): 키 창의 고른 탭을 저장한다. 동결 탭이면 되살린 진짜 페이지를 저장한다(`frozen_cmd.rs`).
+        #[unsafe(method(savePage:))]
+        unsafe fn save_page(&self, _sender: Option<&AnyObject>) {
+            crate::frozen_cmd::save_page_from_menu();
+        }
+
         /// Tab 메뉴의 "이 탭 재우지 않기": 지금 보는 창의 활성 탭을 켜거나 끈다(`keepmenu.rs`).
         #[unsafe(method(toggleKeepTab:))]
         unsafe fn toggle_keep_tab(&self, _sender: Option<&AnyObject>) {
@@ -240,6 +246,9 @@ define_class! {
                 let state: isize = view.as_ref().is_some_and(|v| crate::keepmenu::checked(v, site)).into();
                 let _: () = msg_send![item, setState: state];
                 return Bool::new(view.is_some_and(|v| crate::keepmenu::enabled(&v, site)));
+            }
+            if tag == menu::SAVE_PAGE_TAG {
+                return Bool::new(crate::frozen_cmd::save_page_enabled());
             }
             Bool::new(menu_item_enabled(tag))
         }

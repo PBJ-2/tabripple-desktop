@@ -440,6 +440,7 @@ mod tests {
             "togglePrevious:",
             "restorePreviousSession:",
             "reopenClosedTab:",
+            "savePage:",
             "toggleKeepTab:",
             "toggleKeepSite:",
             "openSettings:",

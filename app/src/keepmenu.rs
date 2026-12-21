@@ -3,7 +3,8 @@
 //! - **메뉴 막대의 "탭" 메뉴** (`menu.rs`): "이 탭 재우지 않기"(⌥⌘Z), "이 사이트 재우지 않기"(⇧⌥⌘Z). 지금 보는 창의 활성 탭에 적용되고, 켜져 있으면 체크 표시가 붙는다.
 //!   메뉴를 열 때마다 `validateUserInterfaceItem:`(`mac.rs`)이 지금 상태로 체크 표시와 켜짐·꺼짐을 맞춘다.
 //! - **페이지를 오른쪽 클릭한 메뉴** (이 파일의 `KeepContextMenu`): 같은 두 항목이 끝에 붙는다. 링크·이미지·선택한 글·입력칸을 클릭한 메뉴에는 붙이지 않는다(그 메뉴는 그 대상의 일을 하는 메뉴다).
-//!   사본 화면에서 클릭해도 같다: 누르면 그 탭을 되살리고 앞으로 얼리지 않는다.
+//!   사본 화면에서 클릭해도 같다: 누르면 그 탭을 되살리고 앞으로 얼리지 않는다. 사본의 메뉴는 먼저 크롬의 그 자리 메뉴처럼 고친다(`frozen_cmd::fix_copy_menu`):
+//!   이미지 복사본의 빈 곳은 되살림 앵커(링크) 아래라 크롬이 링크 메뉴를 만들지만, 고치면 페이지 메뉴가 되어 이 항목도 붙는다.
 //! - **사본 화면의 단추** (`tabripple_core::frozen_page`): 마우스를 올리면 나타나는 "이 탭 재우지 않기".
 //!
 //! 크롬의 탭 줄 오른쪽 클릭 메뉴(`TabMenuModel`)는 CEF가 항목을 더하게 열어 주지 않는다: `CefContextMenuHandler`는 웹 페이지 메뉴만 받고,
@@ -139,7 +140,9 @@ wrap_context_menu_handler! {
         /// 페이지 빈 곳의 오른쪽 클릭 메뉴 끝에 "이 탭 재우지 않기"·"이 사이트 재우지 않기"를 붙인다(켜져 있으면 체크 표시).
         fn on_before_context_menu(&self, browser: Option<&mut Browser>, _frame: Option<&mut Frame>, params: Option<&mut ContextMenuParams>, model: Option<&mut MenuModel>) {
             let (Some(browser), Some(params), Some(model)) = (browser, params, model) else { return };
-            if !shows_on(sys::cef_context_menu_type_flags_t::from(params.type_flags()).0) {
+            // 사본 화면: 크롬에서 그 자리를 오른쪽 클릭한 메뉴처럼 고친다(되살림 앵커의 링크 메뉴는 페이지 메뉴로, `frozen_cmd::fix_copy_menu`)
+            let page_menu = crate::frozen_cmd::fix_copy_menu(params, model);
+            if !page_menu && !shows_on(sys::cef_context_menu_type_flags_t::from(params.type_flags()).0) {
                 return;
             }
             let Some(view) = target_of(browser).and_then(|t| controller().and_then(|c| c.keep_view(&t))) else { return };
@@ -160,6 +163,13 @@ wrap_context_menu_handler! {
             command_id: ::std::os::raw::c_int,
             _event_flags: EventFlags,
         ) -> ::std::os::raw::c_int {
+            // 사본 메뉴의 "다른 이름으로 저장"(`frozen_cmd::SAVE_COMMAND`): 되살린 진짜 페이지를 저장한다. 그 사이 이미 되살아났으면 크롬 명령 그대로
+            if command_id == crate::frozen_cmd::SAVE_COMMAND {
+                if let Some(b) = browser.filter(|b| !crate::frozen_cmd::intercept(b, sys::IDC_SAVE_PAGE)).and_then(|b| b.host()) {
+                    b.execute_chrome_command(sys::IDC_SAVE_PAGE, WindowOpenDisposition::CURRENT_TAB);
+                }
+                return 1;
+            }
             if command_id != TAB_COMMAND && command_id != SITE_COMMAND {
                 // 동결 탭의 새로고침·다른 이름으로 저장·인쇄·소스 보기: 복사본이 아니라 되살린 진짜 페이지에 한다(`frozen_cmd::intercept`)
                 return browser.is_some_and(|b| crate::frozen_cmd::intercept(b, command_id)).into();

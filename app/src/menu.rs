@@ -40,6 +40,9 @@ pub const KEEP_SITE_TAG: isize = 90_010;
 /// 메뉴를 열 때 채우는 항목(북마크 목록, 최근에 닫은 탭·최근 방문, 공유 서비스. `menufeeds.rs`): 다시 채울 때 이 태그가 달린 것만 지운다.
 pub const DYNAMIC_TAG: isize = 90_011;
 pub const DEVICES_TAG: isize = 90_012;
+/// File 메뉴의 "페이지를 다른 이름으로 저장…"(⌘S): 크롬 명령(`IDC_SAVE_PAGE`)이지만 앱 델리게이트가 받는다(`frozen_cmd::save_page_from_menu`).
+/// 크롬은 저장할 수 있는 스킴(http·https·file …)의 페이지에서만 이 명령을 켜 두어 `tabripple://` 사본을 보이는 동결 탭에서는 꺼 두기 때문이다.
+pub const SAVE_PAGE_TAG: isize = 90_013;
 
 /// 제품 이름: `$1` 자리(크롬은 "Google Chrome")에 들어간다.
 pub const PRODUCT: &str = "TabRipple Desktop";
@@ -70,7 +73,6 @@ pub mod idc {
     pub const BOOKMARK_ALL_TABS: isize = 35001;
     pub const VIEW_SOURCE: isize = 35002;
     pub const PRINT: isize = 35003;
-    pub const SAVE_PAGE: isize = 35004;
     pub const EMAIL_PAGE_LOCATION: isize = 35006;
     pub const BASIC_PRINT: isize = 35007;
     pub const WINDOW_MUTE_SITE: isize = 35012;
@@ -259,6 +261,13 @@ strings! {
     CRASHED_MESSAGE = 34403, "Chromium didn't shut down correctly.";
     CRASHED_RESTORE = 39791, "Restore";
     CANCEL = 39753, "Cancel";
+    // 사본 화면의 오른쪽 클릭 메뉴에 다시 세우는 페이지 항목(`frozen_cmd::copy_menu`): 크롬의 페이지 메뉴와 같은 글
+    CONTEXT_BACK = 8910, "&Back";
+    CONTEXT_FORWARD = 8911, "&Forward";
+    CONTEXT_RELOAD = 8923, "&Reload";
+    CONTEXT_SAVE_AS = 8912, "Save &As…";
+    CONTEXT_PRINT = 8913, "&Print…";
+    CONTEXT_VIEW_SOURCE = 8915, "&View Page Source";
 }
 
 /// 비정상 종료 뒤 복원 안내에 쓰는 글: (제목, 설명, 복원 단추, 취소 단추). 크로미움 번역 글 그대로이고, 설명 글에 박힌 "Chromium"만 이 앱 이름으로 바꾼다
@@ -439,7 +448,7 @@ fn file_menu(b: &Builder) -> (Retained<NSMenuItem>, Retained<NSMenu>) {
         b.sep(),
         b.chrome(s::CLOSE_WINDOW, "w", "cs", idc::CLOSE_WINDOW),
         b.chrome(s::CLOSE_TAB, "w", "c", idc::CLOSE_TAB),
-        b.chrome(s::SAVE_PAGE, "s", "c", idc::SAVE_PAGE),
+        b.raw(&label(s::SAVE_PAGE), Some(sel!(savePage:)), "s", "c", SAVE_PAGE_TAG, Some(b.delegate)),
         b.sep(),
         share,
         b.sep(),
@@ -929,6 +938,8 @@ mod tests {
             KEEP_TAB_TAG,
             KEEP_SITE_TAG,
             DYNAMIC_TAG,
+            DEVICES_TAG,
+            SAVE_PAGE_TAG,
         ];
         for own in tags {
             assert!(own > 60_000, "{own}");
